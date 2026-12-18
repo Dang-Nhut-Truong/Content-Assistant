@@ -1,0 +1,346 @@
+// Finnish Content Assistant - database schema
+// Media files live on disk (STORAGE_DIR); the database only stores their metadata and paths.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  EDITOR
+}
+
+/// Headline status of a content post, derived from the state of each track.
+enum WorkflowStatus {
+  NEW
+  COLLECTED
+  CAPTION_TRANSLATION_PENDING
+  CAPTION_TRANSLATED
+  VIDEO_PENDING
+  VIDEO_READY
+  ARTICLE_PENDING
+  ARTICLE_TRANSLATED
+  ARTICLE_APPROVED
+  PACKAGE_READY
+  COMPLETED
+  FAILED
+}
+
+enum TranslationKind {
+  CAPTION
+  ARTICLE
+}
+
+enum TranslationStatus {
+  DRAFT
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+/// State of the caption track on a post.
+enum CaptionStatus {
+  NONE
+  PENDING
+  TRANSLATED
+  APPROVED
+  FAILED
+}
+
+enum VideoStatus {
+  PENDING
+  GENERATING
+  READY
+  FAILED
+}
+
+enum ArticleStatus {
+  DRAFT
+  TRANSLATING
+  TRANSLATED
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+/// Declared usage rights for an original article (copyright awareness).
+enum UsagePermission {
+  UNKNOWN
+  PERMITTED
+  SUMMARY_ONLY
+  OWN_CONTENT
+  NOT_PERMITTED
+}
+
+enum PackageStatus {
+  DRAFT
+  READY
+  COMPLETED
+}
+
+// ─── Models ─────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         Role     @default(ADMIN)
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  posts        ContentPost[]
+  history      WorkflowHistory[]
+}
+
+model Source {
+  id          String   @id @default(cuid())
+  name        String
+  /// Normalised Facebook Page URL (lowercase host, no trailing slash / query).
+  url         String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  posts       ContentPost[]
+
+  @@index([isActive])
+}
+
+model ContentPost {
+  id               String          @id @default(cuid())
+  sourceId         String?
+  source           Source?         @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  /// Original Facebook post URL (normalised). Optional but unique when present.
+  postUrl          String?         @unique
+  originalCaption  String
+  originalLanguage String          @default("en")
+  articleUrl       String?
+  collectedAt      DateTime        @default(now())
+  notes            String?
+  collectionMethod String          @default("manual")
+
+  status           WorkflowStatus  @default(NEW)
+  lastError        String?
+
+  // Caption track
+  captionStatus    CaptionStatus   @default(NONE)
+  finalCaption     String?
+  captionApprovedAt DateTime?
+
+  createdById      String?
+  createdBy        User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  images           ContentImage[]
+  translations     Translation[]
+  videos           GeneratedVideo[]
+  article          Article?
+  package          ContentPackage?
+  history          WorkflowHistory[]
+
+  @@index([status])
+  @@index([sourceId])
+  @@index([collectedAt])
+  @@index([createdAt])
+}
+
+model ContentImage {
+  id           String      @id @default(cuid())
+  postId       String
+  post         ContentPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  originalName String
+  /// Path relative to STORAGE_DIR, e.g. images/2026/12/abc.jpg
+  storagePath  String      @unique
+  mimeType     String
+  size         Int
+  position     Int         @default(0)
+  createdAt    DateTime    @default(now())
+
+  videos       GeneratedVideo[]
+  featuredIn   Article[]
+
+  @@index([postId])
+}
+
+/// One translation attempt. Every translate/regenerate creates a new row so history is kept.
+model Translation {
+  id              String            @id @default(cuid())
+  postId          String
+  post            ContentPost       @relation(fields: [postId], references: [id], onDelete: Cascade)
+  articleId       String?
+  article         Article?          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  kind            TranslationKind
+  version         Int
+  status          TranslationStatus @default(DRAFT)
+
+  sourceLanguage  String
+  targetLanguage  String            @default("fi-FI")
+  mode            String            @default("translate")
+  instructions    String?
+
+  originalTitle   String?
+  originalText    String
+  translatedTitle String?
+  translatedText  String?
+  /// User-edited version of translatedText (what gets approved).
+  editedText      String?
+  editedTitle     String?
+  seoTitle        String?
+  metaDescription String?
+  slug            String?
+
+  provider        String
+  model           String
+  error           String?
+  durationMs      Int?
+
+  reviewedAt      DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@unique([postId, kind, version])
+  @@index([postId, kind])
+  @@index([status])
+}
+
+model PromptTemplate {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  category    String   @default("general")
+  prompt      String
+  isDefault   Boolean  @default(false)
+  usageCount  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  videos      GeneratedVideo[]
+}
+
+model GeneratedVideo {
+  id           String         @id @default(cuid())
+  postId       String
+  post         ContentPost    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  imageId      String?
+  image        ContentImage?  @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  templateId   String?
+  template     PromptTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  prompt       String
+  status       VideoStatus    @default(PENDING)
+  tool         String         @default("google-flow")
+
+  originalName String?
+  storagePath  String?        @unique
+  mimeType     String?
+  size         Int?
+  durationSec  Float?
+  width        Int?
+  height       Int?
+  notes        String?
+  error        String?
+
+  /// The video chosen for the content package.
+  isSelected   Boolean        @default(false)
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  packages     ContentPackage[]
+
+  @@index([postId])
+  @@index([status])
+}
+
+model Article {
+  id                String          @id @default(cuid())
+  postId            String          @unique
+  post              ContentPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  originalUrl       String?
+  originalTitle     String?
+  originalContent   String?
+  sourceName        String?
+  usagePermission   UsagePermission @default(UNKNOWN)
+
+  finnishTitle      String?
+  /// Rich text (HTML)
+  finnishContent    String?
+  seoTitle          String?
+  metaDescription   String?
+  slug              String?
+  categories        String[]        @default([])
+  tags              String[]        @default([])
+  attribution       String?
+
+  featuredImageId   String?
+  featuredImage     ContentImage?   @relation(fields: [featuredImageId], references: [id], onDelete: SetNull)
+
+  status            ArticleStatus   @default(DRAFT)
+  approvedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  translations      Translation[]
+
+  @@index([status])
+}
+
+/// Final output. Content fields are snapshots taken when the package is (re)built.
+model ContentPackage {
+  id                String        @id @default(cuid())
+  postId            String        @unique
+  post              ContentPost   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  videoId           String?
+  video             GeneratedVideo? @relation(fields: [videoId], references: [id], onDelete: SetNull)
+
+  captionFi         String?
+  articleTitleFi    String?
+  articleContentFi  String?
+  facebookPostUrl   String?
+  articleUrl        String?
+  translationStatus String
+  videoStatus       String
+  articleStatus     String
+
+  status            PackageStatus @default(DRAFT)
+  completedAt       DateTime?
+  lastExportedAt    DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([status])
+}
+
+model WorkflowHistory {
+  id         String          @id @default(cuid())
+  postId     String?
+  post       ContentPost?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  entityType String
+  entityId   String?
+  action     String
+  fromStatus WorkflowStatus?
+  toStatus   WorkflowStatus?
+  message    String?
+  metadata   Json?
+  success    Boolean         @default(true)
+  userId     String?
+  user       User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime        @default(now())
+
+  @@index([postId])
+  @@index([createdAt])
+  @@index([entityType])
+}

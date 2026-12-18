@@ -1,0 +1,36 @@
+import { z } from 'zod';
+import { isFacebookUrl } from '../../utils/url.js';
+
+const emptyToNull = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? null : v);
+
+const optionalUrl = z.preprocess(emptyToNull, z.string().trim().url('Must be a valid URL').max(2000).nullable().optional());
+
+export const postFieldsSchema = z.object({
+  sourceId: z.preprocess(emptyToNull, z.string().max(40).nullable().optional()),
+  postUrl: z.preprocess(
+    emptyToNull,
+    z.string().trim().url('Must be a valid URL').refine(isFacebookUrl, 'Must be a Facebook URL').nullable().optional(),
+  ),
+  originalCaption: z.string().trim().min(1, 'Original caption is required').max(20_000),
+  originalLanguage: z.string().trim().min(2).max(10).default('en'),
+  articleUrl: optionalUrl,
+  collectedAt: z.preprocess(emptyToNull, z.coerce.date().nullable().optional()),
+  notes: z.preprocess(emptyToNull, z.string().max(5000).nullable().optional()),
+  collectionMethod: z.string().max(40).default('manual'),
+});
+
+export const updatePostSchema = postFieldsSchema.partial();
+
+export const listPostsSchema = z.object({
+  search: z.string().trim().optional(),
+  status: z.string().optional(),
+  sourceId: z.string().optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const previewSchema = z.object({ url: z.string().trim().url() });
+
+export const reorderImagesSchema = z.object({ imageIds: z.array(z.string()).min(1) });

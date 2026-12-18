@@ -1,0 +1,49 @@
+import axios, { AxiosError } from 'axios';
+import { env } from '../../../config/env.js';
+import { AiError, parseJsonOutput, type AiProvider } from '../ai.types.js';
+
+/** OpenAI Chat Completions (also works with OpenAI-compatible endpoints via OPENAI_BASE_URL). */
+export const openaiProvider: AiProvider = {
+  id: 'openai',
+  label: 'OpenAI (or compatible)',
+  defaultModel: 'gpt-4.1',
+  credentialEnv: 'OPENAI_API_KEY',
+  isConfigured: () => Boolean(env.OPENAI_API_KEY),
+
+  async generateJson(req, model) {
+    if (!this.isConfigured()) throw new AiError('OPENAI_API_KEY is not set', 'not_configured');
+    try {
+      const { data } = await axios.post(
+        `${env.OPENAI_BASE_URL.replace(/\/$/, '')}/chat/completions`,
+        {
+          model,
+          messages: [
+            { role: 'system', content: req.system },
+            { role: 'user', content: req.prompt },
+          ],
+          max_completion_tokens: req.maxTokens ?? 16000,
+          response_format: { type: 'json_schema', json_schema: { name: req.schemaName, schema: req.schema, strict: true } },
+        },
+        { headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` }, timeout: env.AI_TIMEOUT_MS },
+      );
+      const choice = data?.choices?.[0];
+      if (choice?.message?.refusal) throw new AiError('The AI model declined to process this content', 'refused');
+      if (choice?.finish_reason === 'length') throw new AiError('The AI response was cut off (content too long)', 'invalid_output');
+      return { data: parseJsonOutput(String(choice?.message?.content ?? ''), req.schema), model: data.model ?? model, provider: 'openai' };
+    } catch (err) {
+      throw toAiError(err, 'OpenAI');
+    }
+  },
+};
+
+export function toAiError(err: unknown, name: string): AiError {
+  if (err instanceof AiError) return err;
+  if (err instanceof AxiosError) {
+    if (err.code === 'ECONNABORTED') return new AiError(`${name} request timed out`, 'timeout');
+    const status = err.response?.status;
+    const detail = (err.response?.data as { error?: { message?: string } })?.error?.message ?? err.message;
+    if (status === 401 || status === 403) return new AiError(`${name} rejected the API key (${status})`, 'not_configured');
+    return new AiError(`${name} API error (${status ?? 'network'}): ${detail}`);
+  }
+  return new AiError(`${name} request failed: ${(err as Error).message}`);
+}

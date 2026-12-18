@@ -1,0 +1,276 @@
+// Types mirroring the backend API responses.
+
+export type WorkflowStatus =
+  | 'NEW'
+  | 'COLLECTED'
+  | 'CAPTION_TRANSLATION_PENDING'
+  | 'CAPTION_TRANSLATED'
+  | 'VIDEO_PENDING'
+  | 'VIDEO_READY'
+  | 'ARTICLE_PENDING'
+  | 'ARTICLE_TRANSLATED'
+  | 'ARTICLE_APPROVED'
+  | 'PACKAGE_READY'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export type CaptionStatus = 'NONE' | 'PENDING' | 'TRANSLATED' | 'APPROVED' | 'FAILED';
+export type TranslationStatus = 'DRAFT' | 'APPROVED' | 'REJECTED' | 'FAILED';
+export type VideoStatus = 'PENDING' | 'GENERATING' | 'READY' | 'FAILED';
+export type ArticleStatus = 'DRAFT' | 'TRANSLATING' | 'TRANSLATED' | 'APPROVED' | 'REJECTED' | 'FAILED';
+export type PackageStatus = 'DRAFT' | 'READY' | 'COMPLETED';
+export type UsagePermission = 'UNKNOWN' | 'PERMITTED' | 'SUMMARY_ONLY' | 'OWN_CONTENT' | 'NOT_PERMITTED';
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: 'ADMIN' | 'EDITOR';
+}
+
+export interface Source {
+  id: string;
+  name: string;
+  url: string;
+  description: string | null;
+  isActive: boolean;
+  postCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContentImage {
+  id: string;
+  postId: string;
+  originalName: string;
+  storagePath: string;
+  mimeType: string;
+  size: number;
+  position: number;
+  url: string;
+  createdAt: string;
+}
+
+export interface Translation {
+  id: string;
+  postId: string;
+  articleId: string | null;
+  kind: 'CAPTION' | 'ARTICLE';
+  version: number;
+  status: TranslationStatus;
+  sourceLanguage: string;
+  targetLanguage: string;
+  mode: string;
+  instructions: string | null;
+  originalTitle: string | null;
+  originalText: string;
+  translatedTitle: string | null;
+  translatedText: string | null;
+  editedText: string | null;
+  editedTitle: string | null;
+  seoTitle: string | null;
+  metaDescription: string | null;
+  slug: string | null;
+  provider: string;
+  model: string;
+  error: string | null;
+  durationMs: number | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  translatorNotes?: string;
+}
+
+export interface PromptTemplate {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string;
+  prompt: string;
+  isDefault: boolean;
+  usageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GeneratedVideo {
+  id: string;
+  postId: string;
+  imageId: string | null;
+  templateId: string | null;
+  template?: { id: string; name: string } | null;
+  image?: ContentImage | null;
+  prompt: string;
+  status: VideoStatus;
+  tool: string;
+  originalName: string | null;
+  storagePath: string | null;
+  url: string | null;
+  mimeType: string | null;
+  size: number | null;
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  notes: string | null;
+  error: string | null;
+  isSelected: boolean;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface Article {
+  id: string;
+  postId: string;
+  originalUrl: string | null;
+  originalTitle: string | null;
+  originalContent: string | null;
+  sourceName: string | null;
+  usagePermission: UsagePermission;
+  finnishTitle: string | null;
+  finnishContent: string | null;
+  seoTitle: string | null;
+  metaDescription: string | null;
+  slug: string | null;
+  categories: string[];
+  tags: string[];
+  attribution: string | null;
+  featuredImageId: string | null;
+  featuredImage: ContentImage | null;
+  status: ArticleStatus;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArticleDetail extends Article {
+  post: {
+    id: string;
+    originalCaption: string;
+    originalLanguage: string;
+    articleUrl: string | null;
+    postUrl: string | null;
+    status: WorkflowStatus;
+    source: { name: string } | null;
+    images: ContentImage[];
+  };
+  translations: Translation[];
+}
+
+export interface ContentPackage {
+  id: string;
+  postId: string;
+  videoId: string | null;
+  captionFi: string | null;
+  articleTitleFi: string | null;
+  articleContentFi: string | null;
+  facebookPostUrl: string | null;
+  articleUrl: string | null;
+  translationStatus: string;
+  videoStatus: string;
+  articleStatus: string;
+  status: PackageStatus;
+  completedAt: string | null;
+  lastExportedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  postId: string | null;
+  entityType: string;
+  entityId: string | null;
+  action: string;
+  fromStatus: WorkflowStatus | null;
+  toStatus: WorkflowStatus | null;
+  message: string | null;
+  metadata: unknown;
+  success: boolean;
+  createdAt: string;
+  user?: { id?: string; name: string } | null;
+  post?: { id: string; originalCaption: string } | null;
+}
+
+export interface PostListItem {
+  id: string;
+  sourceId: string | null;
+  source: { id: string; name: string } | null;
+  postUrl: string | null;
+  originalCaption: string;
+  originalLanguage: string;
+  finalCaption: string | null;
+  articleUrl: string | null;
+  collectedAt: string;
+  status: WorkflowStatus;
+  captionStatus: CaptionStatus;
+  lastError: string | null;
+  thumbnail: string | null;
+  imageCount: number;
+  videoCount: number;
+  article: { id: string; status: ArticleStatus; finnishTitle: string | null } | null;
+  package: { id: string; status: PackageStatus } | null;
+}
+
+export interface PostDetail {
+  id: string;
+  sourceId: string | null;
+  source: Source | null;
+  postUrl: string | null;
+  originalCaption: string;
+  originalLanguage: string;
+  articleUrl: string | null;
+  collectedAt: string;
+  notes: string | null;
+  collectionMethod: string;
+  status: WorkflowStatus;
+  lastError: string | null;
+  captionStatus: CaptionStatus;
+  finalCaption: string | null;
+  captionApprovedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  images: ContentImage[];
+  videos: GeneratedVideo[];
+  translations: Translation[];
+  article: Article | null;
+  package: ContentPackage | null;
+  history: HistoryEntry[];
+}
+
+export interface UrlPreview {
+  url: string;
+  normalizedUrl: string;
+  kind: 'post' | 'video' | 'reel' | 'photo' | 'page' | 'unknown';
+  isFacebook: boolean;
+  duplicateOf: { id: string; caption: string } | null;
+  matchedSource: { id: string; name: string } | null;
+  embedHtml: string | null;
+  authorName: string | null;
+  integrationsUsed: string[];
+}
+
+export interface AiStatus {
+  provider: string;
+  providerLabel: string;
+  model: string;
+  configured: boolean;
+  credentialEnv: string;
+  available: { id: string; label: string; defaultModel: string; credentialEnv: string; configured: boolean }[];
+}
+
+export interface Settings {
+  ai: AiStatus;
+  database: string;
+  storage: { maxImageSizeMb: number; maxVideoSizeMb: number };
+  googleFlowUrl: string;
+  collectorIntegrations: { id: string; name: string; description: string; available: boolean }[];
+  environment: string;
+}
