@@ -14,7 +14,7 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   const user = await prisma.user.findUnique({ where: { email } });
   // Always run bcrypt to keep timing similar for unknown users
   const ok = await bcrypt.compare(password, user?.passwordHash ?? '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvali');
-  if (!user || !ok || !user.isActive) throw unauthorized('Invalid email or password');
+  if (!user || !ok || !user.isActive) throw unauthorized('Invalid username or password');
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   return toAuthUser(user);
 }

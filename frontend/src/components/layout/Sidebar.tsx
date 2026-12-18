@@ -1,31 +1,21 @@
-import { NavLink } from 'react-router';
+import { NavLink, useLocation } from 'react-router';
 import clsx from 'clsx';
-import {
-  Clapperboard,
-  FileText,
-  History,
-  Languages,
-  LayoutDashboard,
-  Newspaper,
-  PackageCheck,
-  Rss,
-  Settings,
-  X,
-} from 'lucide-react';
+import { History, Newspaper, PlusCircle, Rss, Settings, X } from 'lucide-react';
 
 export const NAV = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/posts/new', label: 'Collect', icon: PlusCircle },
   { to: '/sources', label: 'Sources', icon: Rss },
   { to: '/posts', label: 'Collected Posts', icon: Newspaper },
-  { to: '/translations', label: 'Translation Manager', icon: Languages },
-  { to: '/videos', label: 'Video Generator', icon: Clapperboard },
-  { to: '/articles', label: 'Article Manager', icon: FileText },
-  { to: '/packages', label: 'Content Packages', icon: PackageCheck },
-  { to: '/history', label: 'Workflow History', icon: History },
+  { to: '/collected-history', label: 'History', icon: History },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
+/** Collected Posts covers the post pages, but not the Collect page that lives under /posts/new. */
+const isActivePath = (to: string, path: string) =>
+  to === '/posts' ? path === '/posts' || (path.startsWith('/posts/') && !path.startsWith('/posts/new')) : path === to || path.startsWith(to + '/');
+
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { pathname } = useLocation();
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden" onClick={onClose} />}
@@ -48,16 +38,15 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           </button>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-2">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
+          {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
-              end={end}
               onClick={onClose}
-              className={({ isActive }) =>
+              className={() =>
                 clsx(
                   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
-                  isActive ? 'bg-brand-600 text-white shadow-sm' : 'hover:bg-sidebar-hover hover:text-white',
+                  isActivePath(to, pathname) ? 'bg-brand-600 text-white shadow-sm' : 'hover:bg-sidebar-hover hover:text-white',
                 )
               }
             >

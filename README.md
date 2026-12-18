@@ -35,7 +35,7 @@ A web application for preparing Finnish social-media content for **manual** publ
 │       │   ├── ai/              provider abstraction + providers
 │       │   ├── articles/        article manager + metadata extractor
 │       │   ├── auth/
-│       │   ├── collector/       posts, images, collector integrations
+│       │   ├── collector/       posts, images, integrations, automatic collection runs (jobs/)
 │       │   ├── content-package/ packages + ZIP export
 │       │   ├── dashboard/
 │       │   ├── settings/
@@ -55,6 +55,7 @@ A web application for preparing Finnish social-media content for **manual** publ
 │       ├── pages/           one folder per module
 │       ├── services/        API client
 │       └── types/
+├── extension/               FCA Collector Chrome extension (automatic collection)
 ├── scripts/                 local PostgreSQL, setup helpers
 ├── storage/                 uploaded images/videos (git-ignored)
 ├── docs/                    architecture, workflow, API
@@ -88,7 +89,15 @@ Open **http://localhost:5173** and sign in with the admin credentials from `back
 
 `npm run dev:all` starts the database, API and web app together in one terminal.
 
-**Using your own PostgreSQL instead:** run `docker compose up -d`, or point `DATABASE_URL` at any PostgreSQL 14+ database (UTF-8 encoding).
+**Using an installed PostgreSQL (e.g. the Windows installer) instead:** skip `npm run db:local` and `dev:all`. Create the database once, then point `DATABASE_URL` at it, using your port and password:
+
+```bash
+psql -h localhost -p <port> -U postgres -c "CREATE DATABASE finnish_content ENCODING 'UTF8' TEMPLATE template0;"
+# backend/.env
+DATABASE_URL=postgresql://postgres:<password>@localhost:<port>/finnish_content?schema=public
+```
+
+Then run `npm run db:deploy`, `npm run db:seed` and `npm run dev`. The Windows service starts with the machine, so nothing else has to stay running. `docker compose up -d` works too. Any PostgreSQL 14+ database with UTF-8 encoding is fine.
 
 ### Production-style run
 
@@ -141,7 +150,7 @@ Without an AI key the app still works: the Settings page shows setup instruction
 ## Daily workflow
 
 1. **Sources** — add the Facebook Pages you follow.
-2. **Collect post** — open the page, copy the post URL + caption (or use the bookmarklet), add the images.
+2. **Collect posts** — paste a Page URL, choose how many posts, and the [Chrome extension](extension/README.md) collects caption, full-size images and the article link from the comments, then translates the captions. A single post can still be added by hand (**Manual** tab).
 3. **Translation Manager** — translate the caption, edit, approve.
 4. **Video Generator** — pick image + prompt, open Google Flow, generate, upload the MP4.
 5. **Article Manager** — add the original article (respecting usage rights), translate, edit, approve.

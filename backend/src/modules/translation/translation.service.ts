@@ -2,16 +2,17 @@ import type { CaptionStatus, Prisma, TranslationKind } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { badRequest, HttpError, notFound } from '../../utils/http-error.js';
 import { slugify } from '../../utils/url.js';
-import { generateJson } from '../ai/ai.service.js';
+import { generateJson, type ProviderId } from '../ai/ai.service.js';
 import { AiError } from '../ai/ai.types.js';
 import { logHistory, recomputeStatus } from '../workflow/workflow.service.js';
+import { DeeplError, deeplConfigured, deeplTranslate } from './deepl.service.js';
 import {
   ARTICLE_SCHEMA,
   ARTICLE_SYSTEM,
   articlePrompt,
   CAPTION_SCHEMA,
-  CAPTION_SYSTEM,
   captionPrompt,
+  captionSystem,
   type ArticleMode,
 } from './translation.prompts.js';
 
@@ -22,7 +23,8 @@ async function nextVersion(postId: string, kind: TranslationKind) {
 
 function aiFailure(err: unknown): HttpError {
   if (err instanceof AiError) {
-    const status = err.kind === 'not_configured' ? 503 : err.kind === 'timeout' ? 504 : 502;
+    const status =
+      err.kind === 'not_configured' ? 503 : err.kind === 'timeout' ? 504 : err.kind === 'quota' ? 429 : err.kind === 'truncated' ? 422 : 502;
     return new HttpError(status, err.message, { kind: err.kind }, `AI_${err.kind.toUpperCase()}`);
   }
   return new HttpError(502, `Translation failed: ${(err as Error).message}`, undefined, 'AI_PROVIDER_ERROR');
@@ -30,26 +32,92 @@ function aiFailure(err: unknown): HttpError {
 
 const isConfigError = (err: unknown) => err instanceof AiError && err.kind === 'not_configured';
 
+const paragraphs = (t: string) => t.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).length;
+
+/**
+ * A model can return a well-formed reply that silently drops the end of a long text. Flag a result
+ * that is much shorter than the original or has lost paragraphs, so the editor checks it before approving.
+ */
+export function completenessWarning(original: string, translated: string): string | null {
+  const src = original.trim();
+  const out = translated.trim();
+  if (src.length < 200) return null;
+  const ratio = out.length / src.length;
+  const srcParas = paragraphs(src);
+  const outParas = paragraphs(out);
+  const problems: string[] = [];
+  if (ratio < 0.6) problems.push(`it is only ${Math.round(ratio * 100)}% as long as the original`);
+  if (srcParas >= 4 && outParas < srcParas * 0.7) problems.push(`it has ${outParas} of ${srcParas} paragraphs`);
+  return problems.length ? `The translation may be incomplete: ${problems.join(' and ')}. Compare it with the original before approving.` : null;
+}
+
 // ─── Caption ────────────────────────────────────────────────
 
-export async function translateCaption(postId: string, opts: { instructions?: string | null; sourceLanguage?: string }, userId?: string) {
+interface CaptionResult {
+  text: string;
+  notes: string;
+  provider: string;
+  model: string;
+  durationMs: number;
+}
+
+export type AiEngine = 'ai' | ProviderId;
+export type CaptionEngine = AiEngine | 'deepl';
+const providerOf = (engine: AiEngine): ProviderId | undefined => (engine === 'ai' ? undefined : engine);
+
+/** Translates with the engine the user picked: the AI provider or DeepL. No silent switching. */
+async function produceCaption(
+  engine: CaptionEngine,
+  caption: string,
+  sourceLanguage: string,
+  target: string,
+  instructions?: string | null,
+): Promise<CaptionResult> {
+  if (engine === 'deepl') {
+    if (!deeplConfigured()) throw new AiError('DeepL is not configured. Set DEEPL_API_KEY in backend/.env and restart the server.', 'not_configured');
+    try {
+      const d = await deeplTranslate(caption, { targetLanguage: target, sourceLanguage });
+      const ignored = instructions ? ' Editor instructions are not supported by DeepL and were ignored.' : '';
+      return { text: d.text, notes: `Machine translation by DeepL.${ignored}`, provider: 'deepl', model: d.model, durationMs: d.durationMs };
+    } catch (err) {
+      const status = err instanceof DeeplError ? err.status : undefined;
+      if (status === 456 || status === 429) throw new AiError(`${(err as Error).message}. Choose another engine in "Translate with" or wait until the DeepL quota resets.`, 'quota');
+      throw new AiError((err as Error).message, 'provider_error');
+    }
+  }
+  const r = await generateJson(
+    {
+      system: captionSystem(target),
+      prompt: captionPrompt(caption, sourceLanguage, instructions, target),
+      schema: CAPTION_SCHEMA,
+      schemaName: 'caption_translation',
+      maxTokens: 8000,
+    },
+    providerOf(engine),
+  );
+  return { text: r.data.translation, notes: r.data.translatorNotes, provider: r.provider, model: r.model, durationMs: r.durationMs };
+}
+
+export async function translateCaption(
+  postId: string,
+  opts: { instructions?: string | null; sourceLanguage?: string; targetLanguage?: string; engine?: CaptionEngine },
+  userId?: string,
+) {
+  const target = opts.targetLanguage ?? 'fi';
+  const targetLanguage = target === 'fi' ? 'fi-FI' : target;
   const post = await prisma.contentPost.findUnique({ where: { id: postId } });
   if (!post) throw notFound('Post');
   const sourceLanguage = opts.sourceLanguage ?? post.originalLanguage;
-  const previousStatus = post.captionStatus;
+  // PENDING only means "queued": restore to NONE if this attempt does not produce a translation
+  const previousStatus: CaptionStatus = post.captionStatus === 'PENDING' ? 'NONE' : post.captionStatus;
   const version = await nextVersion(postId, 'CAPTION');
 
   await prisma.contentPost.update({ where: { id: postId }, data: { captionStatus: 'PENDING' } });
   await recomputeStatus(postId, userId);
 
   try {
-    const result = await generateJson({
-      system: CAPTION_SYSTEM,
-      prompt: captionPrompt(post.originalCaption, sourceLanguage, opts.instructions),
-      schema: CAPTION_SCHEMA,
-      schemaName: 'finnish_caption',
-      maxTokens: 8000,
-    });
+    const result = await produceCaption(opts.engine ?? 'ai', post.originalCaption, sourceLanguage, target, opts.instructions);
+    const warning = completenessWarning(post.originalCaption, result.text);
     const translation = await prisma.translation.create({
       data: {
         postId,
@@ -57,10 +125,12 @@ export async function translateCaption(postId: string, opts: { instructions?: st
         version,
         status: 'DRAFT',
         sourceLanguage,
+        targetLanguage,
         instructions: opts.instructions ?? null,
         originalText: post.originalCaption,
-        translatedText: result.data.translation,
-        editedText: result.data.translation,
+        translatedText: result.text,
+        editedText: result.text,
+        warning,
         provider: result.provider,
         model: result.model,
         durationMs: result.durationMs,
@@ -74,12 +144,12 @@ export async function translateCaption(postId: string, opts: { instructions?: st
       entityType: 'translation',
       entityId: translation.id,
       action: 'caption_translated',
-      message: `Caption translated to Finnish (v${version}, ${result.provider}/${result.model})`,
-      metadata: { notes: result.data.translatorNotes, durationMs: result.durationMs },
+      message: `Caption translated to ${target === 'fi' ? 'Finnish' : target} (v${version}, ${result.provider}/${result.model})`,
+      metadata: { notes: result.notes, durationMs: result.durationMs, warning },
       userId,
     });
     await recomputeStatus(postId, userId);
-    return { ...translation, translatorNotes: result.data.translatorNotes };
+    return { ...translation, translatorNotes: result.notes };
   } catch (err) {
     const error = (err as Error).message;
     if (isConfigError(err)) {
@@ -90,7 +160,7 @@ export async function translateCaption(postId: string, opts: { instructions?: st
     }
     await prisma.translation.create({
       data: {
-        postId, kind: 'CAPTION', version, status: 'FAILED', sourceLanguage, instructions: opts.instructions ?? null,
+        postId, kind: 'CAPTION', version, status: 'FAILED', sourceLanguage, targetLanguage, instructions: opts.instructions ?? null,
         originalText: post.originalCaption, provider: 'n/a', model: 'n/a', error,
       },
     });
@@ -107,7 +177,7 @@ export async function translateCaption(postId: string, opts: { instructions?: st
 
 export async function translateArticle(
   postId: string,
-  opts: { mode: ArticleMode; instructions?: string | null; sourceLanguage?: string },
+  opts: { mode: ArticleMode; instructions?: string | null; sourceLanguage?: string; engine?: AiEngine },
   userId?: string,
 ) {
   const post = await prisma.contentPost.findUnique({ where: { id: postId }, include: { article: true } });
@@ -153,8 +223,9 @@ export async function translateArticle(
       schema: ARTICLE_SCHEMA,
       schemaName: 'finnish_article',
       maxTokens: 32000,
-    });
+    }, providerOf(opts.engine ?? 'ai'));
     const d = result.data;
+    const warning = mode === 'translate' ? completenessWarning(article.originalContent, d.finnishContent) : null;
     const slug = slugify(d.slug || d.finnishTitle);
     const translation = await prisma.translation.create({
       data: {
@@ -175,6 +246,7 @@ export async function translateArticle(
         seoTitle: d.seoTitle,
         metaDescription: d.metaDescription,
         slug,
+        warning,
         provider: result.provider,
         model: result.model,
         durationMs: result.durationMs,
@@ -198,7 +270,7 @@ export async function translateArticle(
       entityId: translation.id,
       action: 'article_translated',
       message: `Article ${mode === 'translate' ? 'translated' : mode === 'rewrite' ? 'rewritten' : 'summarised'} in Finnish (v${version}, ${result.provider}/${result.model})`,
-      metadata: { mode, durationMs: result.durationMs },
+      metadata: { mode, durationMs: result.durationMs, warning },
       userId,
     });
     await recomputeStatus(postId, userId);

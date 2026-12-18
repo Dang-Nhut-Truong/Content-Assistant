@@ -3,16 +3,18 @@
 ## 1. Sources
 **Sources → Add source.** Enter the Page name and its Facebook URL. Duplicates are rejected even if the URL differs in `m.`/`www.`, tracking parameters or letter case. Deactivate a source to hide it from the collector without losing its posts.
 
-## 2. Collect a post
-**Collect post** (top bar).
+## 2. Collect posts
+**Collect post** (top bar) has two tabs.
 
-1. Choose the source and click **Open page** — Facebook opens in a new tab.
-2. Find the post, right-click its timestamp → *Copy link*, paste it into **Facebook post URL**. The app tells you immediately if the post was already collected and auto-selects the matching source.
-3. Copy the caption into **Original caption** and choose its language.
-4. Save the AI images from the post and drag them into the image area (or paste with Ctrl+V).
-5. Paste the **related article URL** (usually in the first comment). An article draft is created automatically.
+### Automatic (from a Page) — default
+Needs the FCA Collector Chrome extension, installed once (see [extension/README.md](../extension/README.md)) in the Chrome profile where you are logged in to Facebook.
 
-**Bookmarklet (faster):** drag the *Collect to FCA* button (in the collector sidebar) to your bookmarks bar. On a Facebook post, select the caption text and click the bookmark: the collector opens with URL and caption filled in.
+1. Paste the **Facebook Page URL** (e.g. `https://www.facebook.com/fabulasreais`) and choose the **number of posts**.
+2. Click **Start collecting**. A Facebook tab opens on the Page's **Photos** tab ("See all photos"); each post photo there opens with the full caption and the comments side by side. If the Photos tab shows no post photos, the extension reads the Page feed instead. Posts collected before are skipped: same post, same article link, same caption (emoji, spacing and links ignored) or the same picture (matched by a perceptual hash, so a re-compressed or resized copy still counts). Caption and link are checked before any image is downloaded. The article link must also still open: a domain that no longer exists, a page that is gone (404/410), a server error (5xx), no answer, or a redirect to a different website counts as dead. When the comments contain several links the first working one is kept; a post with only dead links is skipped (or kept without a link when **Only posts with a news article link** is off).
+3. For each post it first expands "See more" and looks for the news article link in the comments (loading more comments if needed). With **Only posts with a news article link** ticked (default), posts without a link are skipped and the extension reads further down the Page until it has the number you asked for. Kept posts are saved with the full caption, the full-size images and the article link (an article draft is created). The Page is added to **Sources** automatically.
+4. Each caption is translated (into the language and with the translator chosen for the run) as soon as its post arrives, up to `TRANSLATE_CONCURRENCY` (default 5) at the same time, while the extension keeps collecting. Open a post to see the result.
+
+**Recent runs** shows progress (e.g. 3/5) and a **Stop** button. Keep the Facebook tab open until the run ends; it closes by itself.
 
 ## 3. Translate the caption
 **Translation Manager → Caption to translate → Open.**

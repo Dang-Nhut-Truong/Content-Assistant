@@ -1,6 +1,6 @@
 import axios, { AxiosError } from 'axios';
 import { env } from '../../../config/env.js';
-import { AiError, parseJsonOutput, type AiProvider } from '../ai.types.js';
+import { AiError, parseJsonOutput, quotaError, TOO_LONG_TEXT, looksLikeQuota, truncatedError, type AiProvider } from '../ai.types.js';
 
 /** OpenAI Chat Completions (also works with OpenAI-compatible endpoints via OPENAI_BASE_URL). */
 export const openaiProvider: AiProvider = {
@@ -28,7 +28,7 @@ export const openaiProvider: AiProvider = {
       );
       const choice = data?.choices?.[0];
       if (choice?.message?.refusal) throw new AiError('The AI model declined to process this content', 'refused');
-      if (choice?.finish_reason === 'length') throw new AiError('The AI response was cut off (content too long)', 'invalid_output');
+      if (choice?.finish_reason === 'length') throw truncatedError('OpenAI');
       return { data: parseJsonOutput(String(choice?.message?.content ?? ''), req.schema), model: data.model ?? model, provider: 'openai' };
     } catch (err) {
       throw toAiError(err, 'OpenAI');
@@ -41,7 +41,13 @@ export function toAiError(err: unknown, name: string): AiError {
   if (err instanceof AxiosError) {
     if (err.code === 'ECONNABORTED') return new AiError(`${name} request timed out`, 'timeout');
     const status = err.response?.status;
-    const detail = (err.response?.data as { error?: { message?: string } })?.error?.message ?? err.message;
+    const body = err.response?.data as { error?: { message?: string } | string; message?: string } | undefined;
+    const detail = (typeof body?.error === 'string' ? body.error : body?.error?.message) ?? body?.message ?? err.message;
+    if (looksLikeQuota(status, detail)) return quotaError(name, detail);
+    if (status === 504 || (status !== undefined && status >= 520 && status <= 524)) {
+      return new AiError(`${name} did not answer in time (${status}): its server is slow or overloaded right now. Try again, choose another engine, or lower TRANSLATE_CONCURRENCY.`, 'timeout');
+    }
+    if (status === 400 && TOO_LONG_TEXT.test(detail)) return new AiError(`${name}: the text is too long for this model (${detail.slice(0, 160)}). Choose a model with a larger context, or shorten / split the text.`, 'truncated');
     if (status === 401 || status === 403) return new AiError(`${name} rejected the API key (${status})`, 'not_configured');
     return new AiError(`${name} API error (${status ?? 'network'}): ${detail}`);
   }

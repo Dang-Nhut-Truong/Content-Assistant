@@ -1,0 +1,75 @@
+import { Router, type Request } from 'express';
+import { deleteStoredFile } from '../../../lib/storage.js';
+import { imageUpload } from '../../../middleware/upload.js';
+import { body, idParam } from '../../../middleware/validate.js';
+import { createJobSchema, extFilterSchema, extFinishSchema, extCheckSchema, extPostSchema, extSkipSchema, extStartSchema } from './jobs.schema.js';
+import * as service from './jobs.service.js';
+
+/** App side: requires the normal session. Mounted at /api/collector/jobs. */
+export const collectJobsRouter = Router();
+
+collectJobsRouter.get('/', async (_req, res) => {
+  res.json(await service.listJobs());
+});
+
+collectJobsRouter.post('/', async (req, res) => {
+  res.status(201).json(await service.createJob(body(req, createJobSchema), req.user?.id));
+});
+
+collectJobsRouter.get('/:id', async (req, res) => {
+  res.json(await service.getJob(idParam(req)));
+});
+
+collectJobsRouter.post('/:id/cancel', async (req, res) => {
+  res.json(await service.cancelJob(idParam(req)));
+});
+
+collectJobsRouter.delete('/:id', async (req, res) => {
+  await service.deleteJob(idParam(req));
+  res.status(204).end();
+});
+
+/**
+ * Extension side: authenticated only by the one-off job token (header X-Collect-Token), which
+ * the app hands to the extension when a run starts. Mounted at /api/ext/jobs, before requireAuth.
+ */
+export const extensionRouter = Router();
+
+const token = (req: Request) => req.get('x-collect-token') ?? undefined;
+
+extensionRouter.post('/:id/start', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extStart(job, body(req, extStartSchema).pageName));
+});
+
+extensionRouter.post('/:id/filter', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extFilter(job, body(req, extFilterSchema).urls));
+});
+
+/** multipart/form-data: postUrl, caption, articleUrl + images[] */
+extensionRouter.post('/:id/posts', imageUpload.array('images', 20), async (req, res) => {
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  try {
+    const job = await service.authorizeExtension(idParam(req), token(req));
+    res.status(201).json(await service.extAddPost(job, body(req, extPostSchema), files));
+  } catch (err) {
+    await Promise.all(files.map((f) => deleteStoredFile(f.path).catch(() => undefined)));
+    throw err;
+  }
+});
+
+extensionRouter.post('/:id/check', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extCheck(job, body(req, extCheckSchema)));
+});
+
+extensionRouter.post('/:id/skip', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extSkip(job, body(req, extSkipSchema).reason));
+});
+
+extensionRouter.post('/:id/finish', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extFinish(job, body(req, extFinishSchema).error));
+});

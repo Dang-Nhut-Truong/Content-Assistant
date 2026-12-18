@@ -111,7 +111,7 @@ export function SourcesPage() {
                         <td className="table-cell text-slate-500">{formatDate(s.createdAt, false)}</td>
                         <td className="table-cell">
                           <div className="flex justify-end gap-1">
-                            <Link to={`/posts/new?sourceId=${s.id}`}>
+                            <Link to={`/posts/new?page=${encodeURIComponent(s.url)}`}>
                               <Button variant="ghost" size="sm" icon={<Plus className="size-3.5" />}>Collect</Button>
                             </Link>
                             <Button variant="ghost" size="sm" aria-label="Edit" icon={<Pencil className="size-3.5" />} onClick={() => { setEditing(s); setFormOpen(true); }} />

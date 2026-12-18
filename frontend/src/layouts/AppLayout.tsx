@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, Navigate, Outlet, useLocation } from 'react-router';
-import { LogOut, Menu, Plus } from 'lucide-react';
+import { Navigate, Outlet, useLocation } from 'react-router';
+import { LogOut, Menu } from 'lucide-react';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Button, Spinner } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
@@ -22,11 +22,6 @@ export function AppLayout() {
             <Menu className="size-5" />
           </button>
           <div className="flex-1" />
-          <Link to="/posts/new">
-            <Button size="sm" icon={<Plus className="size-4" />}>
-              Collect post
-            </Button>
-          </Link>
           <div className="hidden items-center gap-2 border-l border-slate-200 pl-3 sm:flex">
             <div className="flex size-8 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-600">
               {user.name.slice(0, 2).toUpperCase()}

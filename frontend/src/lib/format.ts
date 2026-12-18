@@ -75,3 +75,7 @@ export const LANGUAGES: { code: string; name: string }[] = [
 ];
 
 export const languageName = (code: string) => LANGUAGES.find((l) => l.code === code)?.name ?? code;
+
+/** Languages a caption can be translated into, Finnish first. */
+export const TARGET_LANGUAGES = [{ code: 'fi', name: 'Finnish (suomi)' }, ...LANGUAGES.filter((l) => l.code !== 'fi' && l.code !== 'auto')];
+export const targetLanguageName = (code: string) => TARGET_LANGUAGES.find((l) => l.code === code.split('-')[0])?.name ?? code;

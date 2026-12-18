@@ -10,6 +10,7 @@ import { requireAuth } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { articlesRouter } from './modules/articles/articles.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
+import { collectJobsRouter, extensionRouter } from './modules/collector/jobs/jobs.routes.js';
 import { collectorRouter, postsRouter } from './modules/collector/posts.routes.js';
 import { packagesRouter } from './modules/content-package/package.routes.js';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
@@ -48,6 +49,8 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
   app.use('/api/auth', authRouter);
+  // Browser extension: authenticated per run by a one-off job token, not by the session cookie
+  app.use('/api/ext/jobs', extensionRouter);
 
   // Everything below requires a session
   const api = Router();
@@ -55,6 +58,7 @@ export function createApp() {
   api.use('/dashboard', dashboardRouter);
   api.use('/sources', sourcesRouter);
   api.use('/posts', postsRouter);
+  api.use('/collector/jobs', collectJobsRouter);
   api.use('/collector', collectorRouter);
   api.use('/translations', translationRouter);
   api.use('/prompt-templates', promptTemplatesRouter);

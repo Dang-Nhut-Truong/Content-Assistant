@@ -19,21 +19,48 @@ const schema = z.object({
 
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters (run `npm run setup`)'),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(168),
-  ADMIN_EMAIL: z.string().email().default('admin@example.com'),
-  ADMIN_PASSWORD: z.string().min(8).default('ChangeMe123!'),
+  /** Admin login: a username or an email. */
+  ADMIN_EMAIL: z.string().trim().toLowerCase().min(1).default('admin'),
+  ADMIN_PASSWORD: z.string().min(6).default('ChangeMe123!'),
   ADMIN_NAME: z.string().default('Administrator'),
 
   STORAGE_DIR: z.string().default('storage'),
   MAX_IMAGE_SIZE_MB: z.coerce.number().positive().default(15),
   MAX_VIDEO_SIZE_MB: z.coerce.number().positive().default(500),
 
-  AI_PROVIDER: z.preprocess(emptyToUndefined, z.enum(['anthropic', 'openai', 'gemini']).default('anthropic')),
+  /** Default AI provider (others can still be chosen per translation when their key is set). */
+  AI_PROVIDER: z.preprocess(emptyToUndefined, z.enum(['anthropic', 'openai', 'gemini', 'mistral', 'groq', 'openrouter', 'custom']).default('anthropic')),
   AI_MODEL: optionalString,
   AI_TIMEOUT_MS: z.coerce.number().positive().default(180_000),
+  /** Captions of an automatic run translated at the same time. */
+  TRANSLATE_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(5),
   ANTHROPIC_API_KEY: optionalString,
   OPENAI_API_KEY: optionalString,
   OPENAI_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().default('https://api.openai.com/v1')),
   GEMINI_API_KEY: optionalString,
+  /** Gemini 3+ reasoning effort: 'low' keeps token use (and free-tier quota) small. */
+  GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high']).default('low'),
+  MISTRAL_API_KEY: optionalString,
+  GROQ_API_KEY: optionalString,
+  OPENROUTER_API_KEY: optionalString,
+  /** Any other OpenAI-compatible endpoint (base URL ending in /v1). */
+  CUSTOM_API_KEY: optionalString,
+  CUSTOM_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  CUSTOM_LABEL: z.preprocess(emptyToUndefined, z.string().default('Custom AI')),
+  /** Stream replies (avoids the 100 s Cloudflare cut-off, error 524). */
+  CUSTOM_STREAM: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')).transform((v) => v === 'true'),
+  /** Optional reasoning effort for reasoning models: minimal | low | medium | high. */
+  CUSTOM_REASONING_EFFORT: z.preprocess(emptyToUndefined, z.enum(['minimal', 'low', 'medium', 'high']).optional()),
+  /** Per-provider model overrides (AI_MODEL applies to AI_PROVIDER). */
+  ANTHROPIC_MODEL: optionalString,
+  OPENAI_MODEL: optionalString,
+  GEMINI_MODEL: optionalString,
+  MISTRAL_MODEL: optionalString,
+  GROQ_MODEL: optionalString,
+  OPENROUTER_MODEL: optionalString,
+  CUSTOM_MODEL: optionalString,
+  /** DeepL key (free keys end with ":fx"): caption translator. */
+  DEEPL_API_KEY: optionalString,
 
   FACEBOOK_OEMBED_ACCESS_TOKEN: optionalString,
 

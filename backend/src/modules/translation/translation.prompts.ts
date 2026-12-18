@@ -20,12 +20,31 @@ const FINNISH_STYLE = `Write natural, idiomatic Finnish (fi-FI) that a native Fi
 export const CAPTION_SCHEMA: JsonObjectSchema = {
   type: 'object',
   properties: {
-    translation: { type: 'string', description: 'The Finnish caption, ready to publish' },
+    translation: { type: 'string', description: 'The translated caption, ready to publish' },
     translatorNotes: { type: 'string', description: 'Short notes about uncertain terms or choices, or an empty string' },
   },
   required: ['translation', 'translatorNotes'],
   additionalProperties: false,
 };
+
+/** Caption system prompt for any target language (Finnish keeps its detailed style guide). */
+export function captionSystem(target = 'fi') {
+  if (target.toLowerCase().startsWith('fi')) return CAPTION_SYSTEM;
+  const lang = languageName(target);
+  return `You are a professional ${lang} social media translator and storyteller.
+You translate Facebook captions into ${lang} for a native ${lang} audience.
+
+Write natural, idiomatic ${lang} that a native reader would find fluent:
+- no calques or word-for-word translation
+- keep names of people, places and organisations, numbers, dates and facts exactly as in the source
+- never invent facts, quotes, names or details that are not in the source
+- do not silently drop important information
+- preserve the storytelling tone, emotion, suspense and rhythm of the original
+- keep emojis that fit, in the same places; keep line breaks and paragraphing
+- adapt idioms to natural ${lang} equivalents instead of translating literally
+
+Return only the JSON object requested.`;
+}
 
 export const CAPTION_SYSTEM = `You are a professional Finnish social media translator and storyteller.
 You translate Facebook video captions into Finnish for a Finnish audience.
@@ -38,8 +57,8 @@ ${FINNISH_STYLE}
 
 Return only the JSON object requested.`;
 
-export function captionPrompt(caption: string, sourceLanguage: string, instructions?: string | null) {
-  return `Translate this Facebook caption from ${languageName(sourceLanguage)} into Finnish.
+export function captionPrompt(caption: string, sourceLanguage: string, instructions?: string | null, target = 'fi') {
+  return `Translate this Facebook caption from ${languageName(sourceLanguage)} into ${languageName(target.split('-')[0])}.
 ${instructions ? `\nAdditional editor instructions: ${instructions}\n` : ''}
 <caption>
 ${caption}

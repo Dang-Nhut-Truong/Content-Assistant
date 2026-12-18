@@ -5,9 +5,11 @@ import { toast } from 'sonner';
 import { Check, ExternalLink, FileText, RefreshCw, Save, Sparkles, X } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, EmptyState, Field, StatusBadge, useConfirm } from '@/components/ui';
 import { RichTextEditor } from '@/components/editor/RichTextEditor';
-import { useSettings } from '@/hooks/useSettings';
+import { useTranslators } from '@/hooks/useTranslators';
 import { errorMessage, patch, post as apiPost } from '@/services/api';
 import type { PostDetail, Translation } from '@/types';
+import { TranslationWarning } from '@/components/translations/TranslationWarning';
+import { toastTranslationError, toastTranslationWarning } from '@/lib/translationToasts';
 import { VersionHistory } from './VersionHistory';
 
 type Mode = 'translate' | 'rewrite' | 'summarize';
@@ -15,8 +17,11 @@ type Mode = 'translate' | 'rewrite' | 'summarize';
 export function ArticleReview({ post }: { post: PostDetail }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const settings = useSettings();
-  const aiReady = settings.data?.ai.configured ?? false;
+  // Articles need an AI provider (title, SEO fields, slug): DeepL is not offered here
+  const translators = useTranslators({ includeDeepl: false });
+  const [chosenEngine, setEngine] = useState<string | null>(null);
+  const engine = chosenEngine ?? translators.fallback;
+  const aiReady = translators.isAvailable(engine);
   const article = post.article;
   const versions = useMemo(() => post.translations.filter((t) => t.kind === 'ARTICLE'), [post.translations]);
   const usable = versions.filter((t) => t.status !== 'FAILED');
@@ -43,9 +48,9 @@ export function ArticleReview({ post }: { post: PostDetail }) {
   };
 
   const translate = useMutation({
-    mutationFn: () => apiPost<Translation>(`/translations/article/${post.id}`, { mode, instructions: instructions || null }),
-    onSuccess: (t) => { toast.success(`Article translated (v${t.version})`); setSelectedId(t.id); refresh(); },
-    onError: (err) => { toast.error(errorMessage(err, 'Translation failed')); refresh(); },
+    mutationFn: () => apiPost<Translation>(`/translations/article/${post.id}`, { engine, mode, instructions: instructions || null }),
+    onSuccess: (t) => { toast.success(`Article translated (v${t.version})`); toastTranslationWarning(t); setSelectedId(t.id); refresh(); },
+    onError: (err) => { toastTranslationError(err); refresh(); },
   });
   const save = useMutation({
     mutationFn: () => patch(`/translations/${selected!.id}`, draft),
@@ -108,7 +113,15 @@ export function ArticleReview({ post }: { post: PostDetail }) {
       <Card>
         <CardHeader title={<span className="flex items-center gap-2">Finnish article {selected && <StatusBadge status={selected.status} />}</span>} description={selected ? `Version ${selected.version} · ${selected.mode}` : 'Not translated yet'} />
         <CardBody className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+          <TranslationWarning text={selected?.warning} />
+          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <select className="field" value={engine} onChange={(e) => setEngine(e.target.value)} aria-label="Translate with">
+              {translators.options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}{o.available ? '' : ' - not set up'}
+                </option>
+              ))}
+            </select>
             <select className="field" value={mode} onChange={(e) => setMode(e.target.value as Mode)} aria-label="Translation mode">
               <option value="translate" disabled={article.usagePermission === 'SUMMARY_ONLY'}>Full translation</option>
               <option value="rewrite">Editorial rewrite for Finnish readers</option>

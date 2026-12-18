@@ -7,8 +7,8 @@
  * Usage: node scripts/smoke-test.mjs [baseUrl]   (credentials from ADMIN_EMAIL / ADMIN_PASSWORD env or defaults)
  */
 const BASE = (process.argv[2] ?? 'http://localhost:4000').replace(/\/$/, '');
-const EMAIL = process.env.ADMIN_EMAIL ?? 'admin@example.com';
-const PASSWORD = process.env.ADMIN_PASSWORD ?? 'ChangeMe123!';
+const EMAIL = process.env.ADMIN_EMAIL ?? 'admin';
+const PASSWORD = process.env.ADMIN_PASSWORD ?? '123456';
 
 let cookie = '';
 let passed = 0;
@@ -181,6 +181,51 @@ async function main() {
   p = await api('GET', `/api/posts/${post.id}`);
   check('post status COMPLETED', p.status === 'COMPLETED');
   check('workflow history recorded', p.history.length >= 10);
+
+  console.log('Automatic collection (extension API)');
+  const { job: cj, token: cjToken } = await api('POST', '/api/collector/jobs', { json: { pageUrl: `https://www.facebook.com/Smoke${stamp}/posts`, count: 2, autoTranslate: false } });
+  // Stop the run first (a failed check must not leave it 'running', which blocks new collections), then delete it
+  cleanup.push(async () => {
+    await api('POST', `/api/collector/jobs/${cj.id}/cancel`, { expect: [200, 404, 409] }).catch(() => {});
+    await api('DELETE', `/api/collector/jobs/${cj.id}`, { expect: [204, 404, 409] });
+  });
+  check('run created for the existing source', cj.sourceId === source.id && cj.status === 'PENDING' && cjToken.length > 30);
+  const ext = async (action, { json, form, token = cjToken, expect = [200, 201] } = {}) => {
+    const res = await fetch(`${BASE}/api/ext/jobs/${cj.id}/${action}`, {
+      method: 'POST',
+      headers: { 'x-collect-token': token, ...(json ? { 'content-type': 'application/json' } : {}) },
+      body: json ? JSON.stringify(json) : form,
+    });
+    if (!expect.includes(res.status)) throw new Error(`ext ${action} → ${res.status}: ${await res.text()}`);
+    return res.json();
+  };
+  await ext('start', { json: {}, token: 'wrong', expect: [401] });
+  check('extension needs the run token', true);
+  await ext('start', { json: { pageName: 'Smoke Page' } });
+  const extPostUrl = `https://www.facebook.com/smoke${stamp}/posts/pfbidEXT${stamp}`;
+  const filtered = await ext('filter', { json: { urls: [post.postUrl + '?__cft__[0]=x', extPostUrl] } });
+  check('already collected posts filtered out', filtered.fresh.length === 1 && filtered.fresh[0] === extPostUrl);
+  const extForm = new FormData();
+  extForm.set('postUrl', extPostUrl);
+  extForm.set('caption', 'Auto collected caption ✨');
+  extForm.set('articleUrl', 'https://example.com/story?fbclid=abc');
+  extForm.append('images', new Blob([PNG], { type: 'image/png' }), 'image-1.png');
+  const added = await ext('posts', { form: extForm });
+  cleanup.push(() => api('DELETE', `/api/posts/${added.postId}`, { expect: [204, 404] }));
+  const dupForm = new FormData();
+  dupForm.set('postUrl', extPostUrl);
+  dupForm.set('caption', 'again');
+  const dupResult = await ext('posts', { form: dupForm });
+  check('duplicate post skipped', dupResult.status === 'skipped' && dupResult.reason === 'duplicate');
+  const finished = await ext('finish', { json: {} });
+  const extPost = await api('GET', `/api/posts/${added.postId}`);
+  check(
+    'auto-collected post saved with image, article draft and source',
+    extPost.images.length === 1 && extPost.article?.status === 'DRAFT' && extPost.sourceId === source.id && extPost.collectionMethod === 'extension',
+  );
+  check('run finished with counts', finished.status === 'DONE' && finished.collected === 1 && finished.skipped === 1);
+  await ext('posts', { form: dupForm, expect: [409] });
+  check('finished run rejects more posts', true);
 
   console.log('Dashboard');
   const dash = await api('GET', '/api/dashboard');

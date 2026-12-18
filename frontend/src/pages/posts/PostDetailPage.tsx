@@ -2,20 +2,25 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, Clapperboard, ExternalLink, FileText, ImagePlus, Languages, PackageCheck, Pencil, Trash2 } from 'lucide-react';
+import { AlertTriangle, Clapperboard, Download, ExternalLink, FileText, ImagePlus, PackageCheck, Pencil, Trash2 } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, CopyButton, PageHeader, QueryState, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
-import { ImageGallery } from '@/components/media/ImageGallery';
 import { HistoryList } from '@/components/layout/HistoryList';
 import { WorkflowSteps } from '@/components/layout/WorkflowSteps';
 import { formatDate, languageName } from '@/lib/format';
 import { del, errorMessage, get, post as apiPost, upload } from '@/services/api';
-import type { PostDetail } from '@/types';
+import type { ContentImage, PostDetail } from '@/types';
 import { EditPostModal } from './EditPostModal';
+import { PostCaptionSection } from './PostCaptionSection';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
 
 export function PostDetailPage() {
   const { id = '' } = useParams();
-  const query = useQuery({ queryKey: ['post', id], queryFn: () => get<PostDetail>(`/posts/${id}`) });
+  const query = useQuery({
+    queryKey: ['post', id],
+    queryFn: () => get<PostDetail>(`/posts/${id}`),
+    // A background translation (from an automatic run) is in progress: check again until it is done
+    refetchInterval: (q) => (q.state.data?.captionStatus === 'PENDING' ? 3000 : false),
+  });
   return <QueryState query={query}>{(post) => <PostDetailView post={post} />}</QueryState>;
 }
 
@@ -71,6 +76,8 @@ function PostDetailView({ post }: { post: PostDetail }) {
     }
   };
 
+  const articleUrl = post.article?.originalUrl ?? post.articleUrl;
+
   return (
     <>
       <PageHeader
@@ -91,7 +98,6 @@ function PostDetailView({ post }: { post: PostDetail }) {
       />
 
       <div className="space-y-6">
-        <WorkflowSteps post={post} />
         {post.lastError && (
           <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -99,114 +105,140 @@ function PostDetailView({ post }: { post: PostDetail }) {
           </div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          <div className="space-y-6 lg:col-span-2">
+        {/* 1. Caption in the chosen language */}
+        <PostCaptionSection post={post} />
+
+        {/* 2. Images */}
+        <Card>
+          <CardHeader
+            title={<span className="flex items-center gap-2"><StepNumber n={2} /> Images ({post.images.length})</span>}
+            description="Click Download to save an image to your computer"
+            actions={
+              <>
+                {post.images.length > 1 && (
+                  <Button variant="secondary" size="sm" icon={<Download className="size-3.5" />} onClick={() => downloadAll(post)}>Download all</Button>
+                )}
+                <Button variant="secondary" size="sm" loading={addImages.isPending} icon={<ImagePlus className="size-3.5" />} onClick={() => fileRef.current?.click()}>Add images</Button>
+                <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = [...(e.target.files ?? [])]; if (files.length) addImages.mutate(files); e.target.value = ''; }} />
+              </>
+            }
+          />
+          <CardBody>
+            {post.images.length === 0 ? (
+              <p className="text-sm text-slate-500">No images yet.</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+                {post.images.map((img, i) => (
+                  <figure key={img.id} className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                    <a href={img.url} target="_blank" rel="noopener noreferrer" title="Open full size">
+                      <img src={img.url} alt={`Image ${i + 1}`} loading="lazy" className="aspect-square w-full bg-slate-100 object-cover" />
+                    </a>
+                    <figcaption className="flex items-center gap-2 p-2">
+                      <a href={img.url} download={imageFileName(post, img, i)} className="flex-1">
+                        <Button size="sm" className="w-full" icon={<Download className="size-3.5" />}>Download</Button>
+                      </a>
+                      <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5 text-red-500" />} onClick={() => removeImage(img.id)} aria-label="Delete image" />
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
+          </CardBody>
+        </Card>
+
+        {/* 3. News article link */}
+        <Card>
+          <CardHeader
+            title={<span className="flex items-center gap-2"><StepNumber n={3} /> News article</span>}
+            description="The full-story link found under the Facebook post"
+            actions={post.article && <StatusBadge status={post.article.status} />}
+          />
+          <CardBody className="space-y-3 text-sm">
+            {articleUrl ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-3">
+                <a href={articleUrl} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 break-all text-brand-600 hover:underline">{articleUrl}</a>
+                <CopyButton text={articleUrl} />
+                <a href={articleUrl} target="_blank" rel="noopener noreferrer"><Button size="sm" icon={<ExternalLink className="size-3.5" />}>Open</Button></a>
+              </div>
+            ) : (
+              <p className="text-slate-500">No article link was found for this post. Add one with Edit.</p>
+            )}
+            {post.article ? (
+              <Link to={`/articles/${post.article.id}`}><Button size="sm" variant="secondary" icon={<FileText className="size-3.5" />}>Open article editor</Button></Link>
+            ) : (
+              <Button size="sm" variant="secondary" loading={createArticle.isPending} onClick={() => createArticle.mutate()}>Add article</Button>
+            )}
+          </CardBody>
+        </Card>
+
+        {/* Everything else */}
+        <details className="group rounded-xl border border-slate-200 bg-white">
+          <summary className="cursor-pointer px-6 py-4 text-sm font-medium text-slate-600 hover:text-slate-900">More: workflow, video, package, history</summary>
+          <div className="space-y-6 border-t border-slate-200 p-6">
+            <WorkflowSteps post={post} />
             <div className="grid gap-6 md:grid-cols-2">
               <Card>
-                <CardHeader title="Original caption" actions={<CopyButton text={post.originalCaption} />} />
-                <CardBody><p className="whitespace-pre-wrap text-sm text-slate-700">{post.originalCaption}</p></CardBody>
+                <CardHeader title="Video" icon={<Clapperboard className="size-4" />} />
+                <CardBody className="space-y-3">
+                  {post.videos.filter((v) => v.status === 'READY').slice(0, 1).map((v) => (
+                    <video key={v.id} src={v.url ?? undefined} controls className="aspect-[9/16] max-h-80 w-full rounded-lg bg-black object-contain" />
+                  ))}
+                  <p className="text-sm text-slate-600">{post.videos.length} video record(s)</p>
+                  <Link to={`/videos/${post.id}`}><Button size="sm" variant="secondary" className="w-full">Open video workspace</Button></Link>
+                </CardBody>
               </Card>
               <Card>
-                <CardHeader
-                  title={<span className="flex items-center gap-2">Finnish caption <StatusBadge status={post.captionStatus} /></span>}
-                  actions={post.finalCaption && <CopyButton text={post.finalCaption} />}
-                />
+                <CardHeader title="Content package" icon={<PackageCheck className="size-4" />} actions={post.package && <StatusBadge status={post.package.status} />} />
                 <CardBody>
-                  {post.finalCaption ? (
-                    <p className="whitespace-pre-wrap text-sm text-slate-700">{post.finalCaption}</p>
+                  {post.package ? (
+                    <Link to={`/packages/${post.package.id}`}><Button size="sm" className="w-full">Open package</Button></Link>
                   ) : (
-                    <p className="text-sm text-slate-500">No approved Finnish caption yet.</p>
+                    <BuildPackageButton postId={post.id} />
                   )}
-                  <Link to={`/translations/${post.id}`} className="mt-4 inline-block">
-                    <Button size="sm" icon={<Languages className="size-3.5" />}>{post.captionStatus === 'APPROVED' ? 'Review translation' : 'Translate caption'}</Button>
-                  </Link>
                 </CardBody>
               </Card>
             </div>
-
-            <Card>
-              <CardHeader
-                title={`Images (${post.images.length})`}
-                description="AI-generated images from the original post"
-                actions={
-                  <>
-                    <Button variant="secondary" size="sm" loading={addImages.isPending} icon={<ImagePlus className="size-3.5" />} onClick={() => fileRef.current?.click()}>Add images</Button>
-                    <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = [...(e.target.files ?? [])]; if (files.length) addImages.mutate(files); e.target.value = ''; }} />
-                  </>
-                }
-              />
-              <CardBody>
-                {post.images.length === 0 ? (
-                  <p className="text-sm text-slate-500">No images yet. Add the images from the Facebook post to generate videos.</p>
-                ) : (
-                  <ImageGallery
-                    images={post.images}
-                    renderActions={(img) => (
-                      <button onClick={() => removeImage(img.id)} className="rounded bg-white/90 p-1 text-red-600" aria-label="Delete image">
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    )}
-                  />
-                )}
-              </CardBody>
-            </Card>
-
-            <Card>
-              <CardHeader title="History" description="Everything that happened to this post" />
-              <CardBody><HistoryList items={post.history} /></CardBody>
-            </Card>
-          </div>
-
-          <div className="space-y-6">
-            <Card>
-              <CardHeader title="Video" icon={<Clapperboard className="size-4" />} />
-              <CardBody className="space-y-3">
-                {post.videos.filter((v) => v.status === 'READY').slice(0, 1).map((v) => (
-                  <video key={v.id} src={v.url ?? undefined} controls className="aspect-[9/16] max-h-80 w-full rounded-lg bg-black object-contain" />
-                ))}
-                <p className="text-sm text-slate-600">{post.videos.length} video record(s)</p>
-                <Link to={`/videos/${post.id}`}><Button size="sm" variant="secondary" className="w-full">Open video workspace</Button></Link>
-              </CardBody>
-            </Card>
-            <Card>
-              <CardHeader title="Article" icon={<FileText className="size-4" />} actions={post.article && <StatusBadge status={post.article.status} />} />
-              <CardBody className="space-y-3 text-sm">
-                {post.article ? (
-                  <>
-                    <p className="font-medium text-slate-800">{post.article.finnishTitle ?? post.article.originalTitle ?? 'Untitled article'}</p>
-                    {post.article.originalUrl && (
-                      <a href={post.article.originalUrl} target="_blank" rel="noopener noreferrer" className="block truncate text-brand-600 hover:underline">{post.article.originalUrl}</a>
-                    )}
-                    <Link to={`/articles/${post.article.id}`}><Button size="sm" variant="secondary" className="w-full">Open article editor</Button></Link>
-                  </>
-                ) : (
-                  <>
-                    <p className="text-slate-500">No related article. Packages can be built without one.</p>
-                    <Button size="sm" variant="secondary" className="w-full" loading={createArticle.isPending} onClick={() => createArticle.mutate()}>Add article</Button>
-                  </>
-                )}
-              </CardBody>
-            </Card>
-            <Card>
-              <CardHeader title="Content package" icon={<PackageCheck className="size-4" />} actions={post.package && <StatusBadge status={post.package.status} />} />
-              <CardBody>
-                {post.package ? (
-                  <Link to={`/packages/${post.package.id}`}><Button size="sm" className="w-full">Open package</Button></Link>
-                ) : (
-                  <BuildPackageButton postId={post.id} />
-                )}
-              </CardBody>
-            </Card>
             {post.notes && (
               <Card>
                 <CardHeader title="Notes" />
                 <CardBody><p className="whitespace-pre-wrap text-sm text-slate-600">{post.notes}</p></CardBody>
               </Card>
             )}
+            <Card>
+              <CardHeader title="History" description="Everything that happened to this post" />
+              <CardBody><HistoryList items={post.history} /></CardBody>
+            </Card>
           </div>
-        </div>
+        </details>
       </div>
       <EditPostModal post={post} open={editOpen} onClose={() => setEditOpen(false)} />
     </>
   );
+}
+
+function StepNumber({ n }: { n: number }) {
+  return <span className="flex size-6 items-center justify-center rounded-full bg-brand-600 text-xs font-semibold text-white">{n}</span>;
+}
+
+const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
+
+/** e.g. "fabulasreais-2026-12-18-1.jpg": source, collection date and position. */
+function imageFileName(post: PostDetail, img: ContentImage, index: number) {
+  const source = (post.source?.name ?? 'post').toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'post';
+  const ext = EXT[img.mimeType] ?? img.originalName.split('.').pop() ?? 'jpg';
+  return `${source}-${post.collectedAt.slice(0, 10)}-${index + 1}.${ext}`;
+}
+
+/** Saves every image; browsers may ask once to allow multiple downloads. */
+function downloadAll(post: PostDetail) {
+  post.images.forEach((img, i) => {
+    setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = img.url;
+      a.download = imageFileName(post, img, i);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, i * 400);
+  });
 }

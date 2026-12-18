@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Image as ImageIcon, Newspaper, Plus, Video } from 'lucide-react';
 import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, WorkflowBadge } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
+import { TranslationRing } from '@/components/translations/TranslationRing';
 import { formatDate, truncate } from '@/lib/format';
 import { WORKFLOW_META, WORKFLOW_STATUSES } from '@/lib/status';
 import { get } from '@/services/api';
@@ -23,6 +24,8 @@ export function PostsPage() {
         page: f.page,
       }),
     placeholderData: (prev) => prev,
+    // Captions are being translated in the background: refresh until they are done
+    refetchInterval: (q) => (q.state.data?.items.some((p) => p.captionStatus === 'PENDING') ? 3000 : false),
   });
   const filtered = Boolean(f.search || f.status || f.sourceId || f.from || f.to);
 
@@ -100,7 +103,13 @@ export function PostsPage() {
                             </Link>
                           </td>
                           <td className="table-cell text-slate-600">{p.source?.name ?? '—'}</td>
-                          <td className="table-cell"><StatusBadge status={p.captionStatus} /></td>
+                          <td className="table-cell">
+                            {p.captionStatus === 'PENDING' ? (
+                              <TranslationRing since={p.updatedAt} chars={p.originalCaption.length} />
+                            ) : (
+                              <StatusBadge status={p.captionStatus} />
+                            )}
+                          </td>
                           <td className="table-cell">{p.article ? <StatusBadge status={p.article.status} /> : <span className="text-xs text-slate-400">None</span>}</td>
                           <td className="table-cell">
                             <WorkflowBadge status={p.status} />

@@ -68,7 +68,18 @@ See `backend/prisma/schema.prisma`. Highlights:
 - `manual` — browser-assisted collection (the user opens Facebook, copies the caption, uploads images; optional bookmarklet sends URL + selected text).
 - `facebook-oembed` — official Meta oEmbed preview, enabled only with `FACEBOOK_OEMBED_ACCESS_TOKEN`.
 
-New integrations (e.g. Graph API for Pages you manage) can be added without touching the rest of the module. No scraping, cookie use, CAPTCHA bypass or access-control circumvention is implemented.
+New integrations (e.g. Graph API for Pages you manage) can be added without touching the rest of the module.
+
+## Automatic collection (Chrome extension)
+
+Facebook shows Page posts only to logged-in users, so the server cannot fetch them. Automatic collection therefore runs in the user's own browser:
+
+1. The app creates a `CollectJob` (`modules/collector/jobs/`) with a random one-off token (only its SHA-256 is stored) and hands `{ jobId, token, pageUrl, count }` to the extension through `window.postMessage` (`extension/bridge.js`, localhost only).
+2. `extension/background.js` opens the Page, scrolls with `facebook.js` until `/ext/jobs/:id/filter` reports enough posts that were not collected before, then opens each post and its photo pages.
+3. Each post is uploaded to `/ext/jobs/:id/posts` and stored through the normal `createPost` path (magic-byte image checks, article draft, workflow history). The Finnish caption translation is queued in the background, one at a time, only when an AI provider is configured.
+4. The app polls `/collector/jobs`. Runs the extension never starts expire after 2 minutes; runs that go silent expire after 10 minutes.
+
+The extension uses the session the user already has. It never reads cookies, never logs in, never bypasses a CAPTCHA and never posts, likes or comments. Facebook's markup changes often, so all page-reading code lives in `extension/facebook.js`.
 
 ## Google Flow
 

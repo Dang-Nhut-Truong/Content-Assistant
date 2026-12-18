@@ -82,6 +82,8 @@ export interface Translation {
   provider: string;
   model: string;
   error: string | null;
+  /** Set when the result looks incomplete. */
+  warning: string | null;
   durationMs: number | null;
   reviewedAt: string | null;
   createdAt: string;
@@ -207,8 +209,13 @@ export interface PostListItem {
   originalCaption: string;
   originalLanguage: string;
   finalCaption: string | null;
+  /** Newest usable caption translation (any language). */
+  translatedCaption: string | null;
+  translatedLanguage: string | null;
   articleUrl: string | null;
   collectedAt: string;
+  /** Last change; while the caption is PENDING this is when its translation was queued. */
+  updatedAt: string;
   status: WorkflowStatus;
   captionStatus: CaptionStatus;
   lastError: string | null;
@@ -243,6 +250,8 @@ export interface PostDetail {
   article: Article | null;
   package: ContentPackage | null;
   history: HistoryEntry[];
+  /** Translation settings of the automatic run that collected the post. */
+  collectSettings: { targetLanguage: string; translator: string; language: string } | null;
 }
 
 export interface UrlPreview {
@@ -263,14 +272,38 @@ export interface AiStatus {
   model: string;
   configured: boolean;
   credentialEnv: string;
-  available: { id: string; label: string; defaultModel: string; credentialEnv: string; configured: boolean }[];
+  available: { id: string; label: string; defaultModel: string; model?: string; credentialEnv: string; configured: boolean }[];
 }
 
 export interface Settings {
   ai: AiStatus;
+  deepl: { configured: boolean; plan: 'free' | 'pro' | null; credentialEnv: string };
   database: string;
   storage: { maxImageSizeMb: number; maxVideoSizeMb: number };
   googleFlowUrl: string;
   collectorIntegrations: { id: string; name: string; description: string; available: boolean }[];
   environment: string;
+}
+
+export type CollectJobStatus = 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'CANCELLED';
+
+export interface CollectJob {
+  id: string;
+  sourceId: string | null;
+  source: { id: string; name: string } | null;
+  pageUrl: string;
+  requested: number;
+  collected: number;
+  skipped: number;
+  autoTranslate: boolean;
+  language: string;
+  status: CollectJobStatus;
+  message: string | null;
+  /** Background caption translation problem, e.g. the engine ran out of quota. */
+  translationIssue: string | null;
+  requireArticle: boolean;
+  postIds: string[];
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
 }

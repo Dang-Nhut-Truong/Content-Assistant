@@ -1,11 +1,21 @@
 import { z } from 'zod';
 
+const AI_ENGINES = ['ai', 'anthropic', 'openai', 'gemini', 'mistral', 'groq', 'openrouter', 'custom'] as const;
+/** "ai" = the default AI provider; a provider id = that provider; "deepl" = DeepL (captions only). */
+export const aiEngineSchema = z.enum(AI_ENGINES);
+
+export const captionEngineSchema = z.enum([...AI_ENGINES, 'deepl']);
+
 export const translateCaptionSchema = z.object({
+  engine: captionEngineSchema.default('ai'),
   instructions: z.string().trim().max(2000).optional().nullable(),
   sourceLanguage: z.string().trim().min(2).max(10).optional(),
+  /** Language to translate into (default Finnish). */
+  targetLanguage: z.string().trim().min(2).max(10).default('fi'),
 });
 
 export const translateArticleSchema = z.object({
+  engine: aiEngineSchema.default('ai'),
   mode: z.enum(['translate', 'rewrite', 'summarize']).default('translate'),
   instructions: z.string().trim().max(2000).optional().nullable(),
   sourceLanguage: z.string().trim().min(2).max(10).optional(),

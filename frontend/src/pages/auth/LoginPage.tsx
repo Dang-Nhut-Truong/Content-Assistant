@@ -40,8 +40,8 @@ export function LoginPage() {
           <p className="mt-1 text-sm text-slate-400">Sign in to manage today&apos;s content</p>
         </div>
         <form onSubmit={submit} className="space-y-4 rounded-xl bg-white p-6 shadow-xl">
-          <Field label="Email" htmlFor="email">
-            <input id="email" type="email" autoComplete="username" required className="field" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Field label="Username or email" htmlFor="email">
+            <input id="email" type="text" autoCapitalize="none" spellCheck={false} autoComplete="username" required className="field" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
           <Field label="Password" htmlFor="password">
             <input id="password" type="password" autoComplete="current-password" required className="field" value={password} onChange={(e) => setPassword(e.target.value)} />

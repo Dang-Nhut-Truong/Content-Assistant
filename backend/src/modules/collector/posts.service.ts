@@ -1,12 +1,13 @@
 import type { Prisma, WorkflowStatus } from '@prisma/client';
 import type { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
-import { deleteStoredFile, persistUpload, publicMediaUrl } from '../../lib/storage.js';
+import { absolutePath, deleteStoredFile, persistUpload, publicMediaUrl } from '../../lib/storage.js';
 import { badRequest, conflict, notFound } from '../../utils/http-error.js';
 import { isFacebookUrl, normalizeUrl } from '../../utils/url.js';
 import { logHistory, recomputeStatus } from '../workflow/workflow.service.js';
 import { integrations, type UrlPreview } from './integrations/index.js';
 import type { postFieldsSchema, updatePostSchema } from './posts.schema.js';
+import { captionHash, imageHash } from '../../lib/dedupe.js';
 
 type CreateInput = z.infer<typeof postFieldsSchema>;
 type UpdateInput = z.infer<typeof updatePostSchema>;
@@ -63,13 +64,22 @@ export async function listPosts(q: {
         article: { select: { id: true, status: true, finnishTitle: true } },
         package: { select: { id: true, status: true } },
         _count: { select: { images: true, videos: true } },
+        // newest usable caption translation, for titles in lists
+        translations: {
+          where: { kind: 'CAPTION', status: { notIn: ['FAILED', 'REJECTED'] } },
+          orderBy: { version: 'desc' },
+          take: 1,
+          select: { editedText: true, translatedText: true, targetLanguage: true },
+        },
       },
     }),
     prisma.contentPost.count({ where }),
   ]);
   return {
-    items: items.map(({ images, _count, ...p }) => ({
+    items: items.map(({ images, _count, translations, ...p }) => ({
       ...p,
+      translatedCaption: translations[0] ? (translations[0].editedText ?? translations[0].translatedText) : null,
+      translatedLanguage: translations[0]?.targetLanguage ?? null,
       thumbnail: images[0] ? publicMediaUrl(images[0].storagePath) : null,
       imageCount: _count.images,
       videoCount: _count.videos,
@@ -92,8 +102,15 @@ export async function getPost(id: string) {
     },
   });
   if (!post) throw notFound('Post');
+  // Translation settings chosen for the automatic run that collected this post (if any)
+  const job = await prisma.collectJob.findFirst({
+    where: { postIds: { has: id } },
+    orderBy: { createdAt: 'desc' },
+    select: { targetLanguage: true, translator: true, language: true },
+  });
   return {
     ...post,
+    collectSettings: job,
     images: post.images.map(withImageUrl),
     videos: post.videos.map(withVideoUrl),
     article: post.article
@@ -142,7 +159,8 @@ export async function createPost(input: CreateInput, files: Express.Multer.File[
         collectionMethod: input.collectionMethod,
         status: 'COLLECTED',
         createdById: userId ?? null,
-        images: { create: stored.map((s, position) => ({ ...s, position })) },
+        captionHash: captionHash(input.originalCaption),
+        images: { create: await Promise.all(stored.map(async (s, position) => ({ ...s, position, dhash: await imageHash(absolutePath(s.storagePath)) }))) },
       },
     });
     await syncArticleUrl(post.id, input.articleUrl);
@@ -175,7 +193,10 @@ export async function updatePost(id: string, input: UpdateInput, userId?: string
     await assertSource(input.sourceId);
     data.sourceId = input.sourceId;
   }
-  if (input.originalCaption !== undefined) data.originalCaption = input.originalCaption;
+  if (input.originalCaption !== undefined) {
+    data.originalCaption = input.originalCaption;
+    data.captionHash = captionHash(input.originalCaption);
+  }
   if (input.originalLanguage !== undefined) data.originalLanguage = input.originalLanguage;
   if (input.articleUrl !== undefined) data.articleUrl = input.articleUrl;
   if (input.collectedAt) data.collectedAt = input.collectedAt;
@@ -210,7 +231,8 @@ export async function addImages(postId: string, files: Express.Multer.File[], us
   const created = [];
   for (const file of files) {
     const stored = await persistUpload(file, 'images');
-    created.push(await prisma.contentImage.create({ data: { ...stored, postId, position: position++ } }));
+    const dhash = await imageHash(absolutePath(stored.storagePath));
+    created.push(await prisma.contentImage.create({ data: { ...stored, dhash, postId, position: position++ } }));
   }
   await logHistory({ postId, entityType: 'image', action: 'images_added', message: `${created.length} image(s) added`, userId });
   return created.map(withImageUrl);

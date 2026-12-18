@@ -6,6 +6,17 @@ import { useSettings } from '@/hooks/useSettings';
 export function AiSetupNotice() {
   const { data } = useSettings();
   if (!data || data.ai.configured) return null;
+  if (data.deepl.configured) {
+    return (
+      <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+        <KeyRound className="mt-0.5 size-4 shrink-0" />
+        <div>
+          <strong>Captions are translated by DeepL.</strong> No AI provider is configured, so article translation (and SEO fields) is not available.{' '}
+          <Link to="/settings" className="font-medium underline">Settings</Link>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
       <KeyRound className="mt-0.5 size-4 shrink-0" />

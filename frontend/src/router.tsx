@@ -1,4 +1,4 @@
-import { createBrowserRouter } from 'react-router';
+import { createBrowserRouter, Navigate } from 'react-router';
 import { AppLayout } from '@/layouts/AppLayout';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { Spinner } from '@/components/ui';
@@ -14,9 +14,11 @@ export const router = createBrowserRouter([
     element: <AppLayout />,
     HydrateFallback: () => <Spinner />,
     children: [
-      { index: true, lazy: page(() => import('@/pages/dashboard/DashboardPage'), 'DashboardPage') },
+      { index: true, element: <Navigate to="/posts" replace /> },
+      { path: 'dashboard', lazy: page(() => import('@/pages/dashboard/DashboardPage'), 'DashboardPage') },
       { path: 'sources', lazy: page(() => import('@/pages/sources/SourcesPage'), 'SourcesPage') },
       { path: 'posts', lazy: page(() => import('@/pages/posts/PostsPage'), 'PostsPage') },
+      { path: 'collected-history', lazy: page(() => import('@/pages/posts/CollectedHistoryPage'), 'CollectedHistoryPage') },
       { path: 'posts/new', lazy: page(() => import('@/pages/posts/CollectPostPage'), 'CollectPostPage') },
       { path: 'posts/:id', lazy: page(() => import('@/pages/posts/PostDetailPage'), 'PostDetailPage') },
       { path: 'translations', lazy: page(() => import('@/pages/translations/TranslationsPage'), 'TranslationsPage') },

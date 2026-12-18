@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bot, CheckCircle2, Database, KeyRound, Lock, Plug, XCircle } from 'lucide-react';
+import { Bot, CheckCircle2, Database, KeyRound, Languages, Lock, Plug, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, Field, PageHeader, QueryState } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { useSettings } from '@/hooks/useSettings';
@@ -16,6 +16,13 @@ export function SettingsPage() {
     onError: (err) => toast.error(errorMessage(err, 'Connection test failed')),
   });
 
+  const deeplTest = useMutation({
+    mutationFn: () => post<{ sample: string; model: string; durationMs: number; characterCount: number; characterLimit: number }>('/settings/deepl/test'),
+    onSuccess: (r) =>
+      toast.success(`DeepL OK: “${r.sample}” · used ${r.characterCount.toLocaleString()} of ${r.characterLimit.toLocaleString()} characters this month`, { duration: 9000 }),
+    onError: (err) => toast.error(errorMessage(err, 'DeepL test failed')),
+  });
+
   return (
     <>
       <PageHeader title="Settings" description="Configuration status. Secrets are stored in backend/.env and never sent to the browser." />
@@ -26,7 +33,7 @@ export function SettingsPage() {
               <CardHeader
                 title="AI translation provider"
                 icon={<Bot className="size-4" />}
-                description="Used for Finnish caption and article translation"
+                description="Every provider with a key can be picked in “Translate with”. AI_PROVIDER is the default."
                 actions={
                   user?.role === 'ADMIN' && (
                     <Button variant="secondary" loading={test.isPending} disabled={!s.ai.configured} onClick={() => test.mutate()}>Test connection</Button>
@@ -48,7 +55,7 @@ export function SettingsPage() {
                         {p.configured ? <CheckCircle2 className="size-4 text-emerald-500" /> : <XCircle className="size-4 text-slate-300" />}
                       </div>
                       <p className="mt-1 text-xs text-slate-500">AI_PROVIDER={p.id} · key: <code>{p.credentialEnv}</code></p>
-                      <p className="text-xs text-slate-500">Default model: {p.defaultModel}</p>
+                      <p className="text-xs text-slate-500">Model: {p.model ?? p.defaultModel}</p>
                     </div>
                   ))}
                 </div>
@@ -63,6 +70,38 @@ export function SettingsPage() {
                     </ol>
                     <p className="mt-3 text-xs text-slate-400">Until then, translations can be written manually — the app never shows a fake AI translation.</p>
                   </div>
+                )}
+              </CardBody>
+            </Card>
+
+            <Card className="lg:col-span-2">
+              <CardHeader
+                title="DeepL (caption translator)"
+                icon={<Languages className="size-4" />}
+                description="A second caption translator you can pick in “Translate with”, e.g. when the AI provider is out of quota. Free plan: 500,000 characters per month. Articles always need the AI provider."
+                actions={
+                  user?.role === 'ADMIN' && (
+                    <Button variant="secondary" loading={deeplTest.isPending} disabled={!s.deepl.configured} onClick={() => deeplTest.mutate()}>Test DeepL</Button>
+                  )
+                }
+              />
+              <CardBody className="space-y-3 text-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                  {s.deepl.configured ? (
+                    <>
+                      <Badge tone="green"><CheckCircle2 className="size-3" /> Configured</Badge>
+                      <Badge>{s.deepl.plan === 'free' ? 'DeepL API Free' : 'DeepL API Pro'}</Badge>
+                    </>
+                  ) : (
+                    <Badge><XCircle className="size-3" /> Not configured</Badge>
+                  )}
+                </div>
+                {!s.deepl.configured && (
+                  <ol className="list-decimal space-y-1 pl-5 text-slate-600">
+                    <li>Create a free account at <a className="text-brand-600 hover:underline" href="https://www.deepl.com/pro-api" target="_blank" rel="noopener noreferrer">deepl.com/pro-api</a> (DeepL API Free: 500,000 characters per month)</li>
+                    <li>Copy the key from <b>Account → API Keys</b> (free keys end with <code>:fx</code>)</li>
+                    <li>Set <code className="rounded bg-slate-100 px-1">DEEPL_API_KEY=…</code> in <code className="rounded bg-slate-100 px-1">backend/.env</code> and restart the backend</li>
+                  </ol>
                 )}
               </CardBody>
             </Card>

@@ -85,6 +85,14 @@ enum PackageStatus {
   COMPLETED
 }
 
+enum CollectJobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  CANCELLED
+}
+
 // ─── Models ─────────────────────────────────────────────────────────────────
 
 model User {
@@ -113,6 +121,7 @@ model Source {
   updatedAt   DateTime @updatedAt
 
   posts       ContentPost[]
+  collectJobs CollectJob[]
 
   @@index([isActive])
 }
@@ -134,6 +143,8 @@ model ContentPost {
   lastError        String?
 
   // Caption track
+  /// sha256 of the normalised original caption, to recognise the same post again.
+  captionHash      String?
   captionStatus    CaptionStatus   @default(NONE)
   finalCaption     String?
   captionApprovedAt DateTime?
@@ -150,6 +161,7 @@ model ContentPost {
   package          ContentPackage?
   history          WorkflowHistory[]
 
+  @@index([captionHash])
   @@index([status])
   @@index([sourceId])
   @@index([collectedAt])
@@ -165,6 +177,8 @@ model ContentImage {
   storagePath  String      @unique
   mimeType     String
   size         Int
+  /// Perceptual hash (dHash, 16 hex chars) to recognise the same picture again.
+  dhash        String?
   position     Int         @default(0)
   createdAt    DateTime    @default(now())
 
@@ -172,6 +186,7 @@ model ContentImage {
   featuredIn   Article[]
 
   @@index([postId])
+  @@index([dhash])
 }
 
 /// One translation attempt. Every translate/regenerate creates a new row so history is kept.
@@ -204,6 +219,8 @@ model Translation {
   provider        String
   model           String
   error           String?
+  /// Set when the result looks incomplete (much shorter than the original, paragraphs missing).
+  warning         String?
   durationMs      Int?
 
   reviewedAt      DateTime?
@@ -343,4 +360,41 @@ model WorkflowHistory {
   @@index([postId])
   @@index([createdAt])
   @@index([entityType])
+}
+
+/// One automatic collection run: the browser extension opens the Page in the user's own
+/// logged-in Chrome, reads the newest posts and sends them here using a one-off job token.
+model CollectJob {
+  id            String           @id @default(cuid())
+  sourceId      String?
+  source        Source?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  pageUrl       String
+  requested     Int
+  collected     Int              @default(0)
+  skipped       Int              @default(0)
+  autoTranslate Boolean          @default(true)
+  /// Source language of the captions ("auto" = detect).
+  language      String           @default("auto")
+  /// Language the captions are translated into.
+  targetLanguage String          @default("fi")
+  /// Caption translator chosen for this run: "ai" or "deepl".
+  translator    String           @default("ai")
+  /// Only keep posts whose comments (or caption) link to a news article.
+  requireArticle Boolean @default(true)
+  status        CollectJobStatus @default(PENDING)
+  message       String?
+  /// Problem with the run's background caption translation (e.g. the engine ran out of quota).
+  translationIssue String?
+  /// sha256 of the job token; the token itself is only returned once, to the app.
+  tokenHash     String
+  postIds       String[]         @default([])
+  createdById   String?
+  lastSeenAt    DateTime?
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([createdAt])
+  @@index([status])
 }

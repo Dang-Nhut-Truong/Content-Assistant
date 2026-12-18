@@ -10,3 +10,4 @@ export * from './Pagination';
 export * from './SearchInput';
 export * from './States';
 export * from './Tabs';
+export * from './ExpandableText';

@@ -25,6 +25,22 @@ Base URL: `/api`. All endpoints except `POST /auth/login` and `GET /health` requ
 | DELETE | `/posts/:id/images/:imageId` | |
 | GET | `/collector/integrations` | available collector integrations |
 | POST | `/collector/preview` | `{ url }` → normalised URL, kind, duplicate, matched source, optional embed |
+| GET | `/collector/jobs` | last 10 automatic collection runs |
+| POST | `/collector/jobs` | `{ pageUrl, count (1-50), autoTranslate?, language? }` → `{ job, token }`; finds or creates the source |
+| GET | `/collector/jobs/:id` | run status, `collected/requested`, `postIds` |
+| POST | `/collector/jobs/:id/cancel` | stop a run |
+| DELETE | `/collector/jobs/:id` | remove a finished run (posts are kept) |
+
+### Extension endpoints
+Authenticated by the run's one-off token in `X-Collect-Token` (no session cookie). A stopped or finished run answers `409`.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/ext/jobs/:id/start` | `{ pageName? }` → `{ count }`, marks the run RUNNING |
+| POST | `/ext/jobs/:id/filter` | `{ urls: [] }` → `{ fresh, known }`, drops posts collected before |
+| POST | `/ext/jobs/:id/posts` | multipart: `postUrl`, `caption`, `articleUrl?`, `images[]` → `created` or `skipped`; queues the Finnish caption translation |
+| POST | `/ext/jobs/:id/skip` | `{ postUrl, reason: no_article\|empty }` - a post the extension left out (counted as skipped) |
+| POST | `/ext/jobs/:id/finish` | `{ error? }` |
 
 ## Translation
 | Method | Path | Notes |
@@ -36,6 +52,8 @@ Base URL: `/api`. All endpoints except `POST /auth/login` and `GET /health` requ
 | POST | `/translations/article/:postId` | `{ mode: translate\|rewrite\|summarize, instructions? }` |
 | PATCH | `/translations/:id` | `{ editedText?, editedTitle?, seoTitle?, metaDescription?, slug? }` |
 | POST | `/translations/:id/approve` · `/reject` | |
+
+Translation errors carry a code: `AI_NOT_CONFIGURED` (503), `AI_QUOTA` (429: the chosen engine is out of tokens, credit or daily quota; pick another engine), `AI_TRUNCATED` (422: the model hit its output limit, so the result would be incomplete and nothing is saved as finished), `AI_TIMEOUT` (504), otherwise `AI_PROVIDER_ERROR` (502). A finished translation that is much shorter than the original or is missing paragraphs is saved with a `warning`. During automatic collection, when the engine runs out of quota the remaining captions of that run are left untranslated and the run gets a `translationIssue`.
 
 ## Video (Google Flow)
 | Method | Path | Notes |
