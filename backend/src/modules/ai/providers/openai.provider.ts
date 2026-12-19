@@ -39,7 +39,10 @@ export const openaiProvider: AiProvider = {
 export function toAiError(err: unknown, name: string): AiError {
   if (err instanceof AiError) return err;
   if (err instanceof AxiosError) {
-    if (err.code === 'ECONNABORTED') return new AiError(`${name} request timed out`, 'timeout');
+    if (err.code === 'ECONNABORTED') {
+      const why = err.message && !/^timeout of \d+ms exceeded$/.test(err.message) ? err.message : `${name} request timed out`;
+      return new AiError(`${why}. The AI service is slow or stuck right now; it is retried automatically, or click Retry later.`, 'timeout');
+    }
     const status = err.response?.status;
     const body = err.response?.data as { error?: { message?: string } | string; message?: string } | undefined;
     const detail = (typeof body?.error === 'string' ? body.error : body?.error?.message) ?? body?.message ?? err.message;

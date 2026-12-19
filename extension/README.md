@@ -2,7 +2,7 @@
 
 The extension behind **Collect posts → Automatic (from a Page)**. You give the app a Facebook Page URL and a number of posts. The extension then opens that Page in your own Chrome, where you are already logged in to Facebook, and collects the newest posts you have not collected yet.
 
-It works from the Page's **Photos** tab ("See all photos"): each post photo there opens a viewer that shows the full-size image, the post caption and the comments together, so one page load per post is enough. Pages whose Photos tab shows no post photos are read from the feed instead.
+It works from the Page's **Photos** tab ("See all photos"): each post photo there opens a viewer that shows the full-size image, the post caption and the comments together, so one page load per post is enough. The extension opens the first photo and presses the viewer's next arrow photo by photo, passing over those already collected, until it has enough posts or has been through every photo; then it tells the app how far it went. Pages whose Photos tab shows no post photos are read from the feed instead.
 
 For each post it saves:
 

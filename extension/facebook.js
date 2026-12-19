@@ -357,5 +357,49 @@
     return { caption, captionTruncated, images, photoLinks: [], articleUrl: articleUrls[0] ?? null, articleUrls: articleUrls.slice(0, 5), url: location.href };
   }
 
-  window.__fcaCollector = { scanStep, scanPhotos, extract, extractPhoto, photo, pageName: () => pageName() };
+  // ─── Walking the photo viewer ─────────────────────────
+  // Open the first photo of the grid, then step with the viewer's "next" arrow: every post photo
+  // of the Page is reached one after the other, without depending on how far the grid scrolls.
+
+  /** The first post photo of the Photos grid (waits a little for the grid to render). */
+  async function firstPhoto() {
+    await waitFor(() => gridPhotos().length > 0, 12000);
+    const loggedOut = !!document.querySelector('input[name="email"]') && !!document.querySelector('input[name="pass"], input[type="password"]');
+    return { url: gridPhotos()[0] ?? null, loggedOut };
+  }
+
+  const NEXT_LABELS = [
+    'next photo', 'next', 'ảnh tiếp theo', 'tiếp theo', 'seuraava kuva', 'seuraava', 'nästa foto', 'nästa',
+    'foto siguiente', 'siguiente', 'próxima foto', 'photo suivante', 'suivant', 'nächstes foto', 'weiter',
+  ];
+
+  function nextButton() {
+    const buttons = [...document.querySelectorAll('[aria-label][role="button"], button[aria-label], a[aria-label]')];
+    for (const label of NEXT_LABELS) {
+      const hit = buttons.find((b) => b.getAttribute('aria-label').trim().toLowerCase() === label && b.offsetParent !== null);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  const mediaSrc = () => document.querySelector('img[data-visualcompletion="media-vc-image"]')?.src ?? '';
+
+  /** Moves the viewer to the next photo. Resolves with whether it moved, and the new address. */
+  async function nextPhoto() {
+    await waitFor(() => mediaSrc(), 8000);
+    const beforeUrl = location.href;
+    const beforeSrc = mediaSrc();
+    const btn = nextButton();
+    if (btn) btn.click();
+    else {
+      for (const type of ['keydown', 'keyup']) {
+        document.dispatchEvent(new KeyboardEvent(type, { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, bubbles: true }));
+      }
+    }
+    const moved = await waitFor(() => location.href !== beforeUrl, 8000);
+    if (moved) await waitFor(() => mediaSrc() && mediaSrc() !== beforeSrc, 8000);
+    return { moved: !!moved, url: location.href, clicked: !!btn };
+  }
+
+  window.__fcaCollector = { scanStep, scanPhotos, extract, extractPhoto, photo, firstPhoto, nextPhoto, pageName: () => pageName() };
 })();

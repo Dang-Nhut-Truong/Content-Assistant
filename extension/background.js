@@ -107,143 +107,224 @@ function photosUrl(pageUrl) {
   return `${u.origin}${path}/photos`;
 }
 
+/** One address per photo (fbid), whatever extra parameters the viewer adds. */
+function photoKey(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch {
+    return null;
+  }
+  if (/^\/photo(\.php)?\/?$/.test(u.pathname) && u.searchParams.get('fbid')) {
+    return `https://www.facebook.com/photo/?fbid=${u.searchParams.get('fbid')}`;
+  }
+  if (/\/photos\/[^/]+\/\d+/.test(u.pathname)) return `https://www.facebook.com${u.pathname.replace(/\/$/, '')}`;
+  return null;
+}
+
+/** Most photos the walk looks at in one run (a safety stop; Pages rarely have this many). */
+const MAX_PHOTOS = 2000;
+
+/**
+ * Keeps one post whose page is open and read: skips it without an article link (when asked),
+ * asks the app whether it was collected before and which article link opens, then downloads the
+ * images and uploads it. Returns 'created', 'no_article' or 'skipped'.
+ */
+async function collectOne(job, tabId, url, data, { requireArticle, fromFeed }) {
+  if (requireArticle && !data.articleUrl) {
+    await api(job, 'skip', { postUrl: url, reason: 'no_article' });
+    return 'no_article';
+  }
+
+  // The longest copy is the complete one (the post page usually has the full text)
+  const captions = [data.caption, fromFeed?.caption].map((c) => (c || '').trim());
+  const caption = captions.sort((a, b) => b.length - a.length)[0];
+
+  // Before downloading any image: collected before (same post, caption or article link)?
+  // Does the article link still open? The app keeps the first link that works.
+  const check = await api(job, 'check', { postUrl: url, caption, articleUrls: data.articleUrls ?? (data.articleUrl ? [data.articleUrl] : []) });
+  if (check.skip) return 'skipped';
+  data.articleUrl = check.articleUrl ?? null;
+  let images = (data.images?.length ? data.images : fromFeed?.images ?? []).slice(0, 20);
+
+  // A feed post shows reduced images; each photo page has the full-size one
+  if (data.photoLinks?.length) {
+    const full = [];
+    for (const link of data.photoLinks) {
+      await loadUrl(tabId, link);
+      await sleep(between(1800, 2800));
+      const big = await call(tabId, 'photo').catch(() => null);
+      if (big?.src) full.push(big.src);
+    }
+    if (full.length >= images.length) images = full;
+  }
+
+  const form = new FormData();
+  form.set('postUrl', url);
+  form.set('caption', caption);
+  if (data.articleUrl) form.set('articleUrl', data.articleUrl);
+  for (const [i, src] of images.entries()) {
+    try {
+      const { blob, name } = await downloadImage(src, i);
+      form.append('images', blob, name);
+    } catch (e) {
+      console.warn('[FCA] image download failed', src, e);
+    }
+  }
+  const result = await api(job, 'posts', form);
+  return result.status === 'created' ? 'created' : 'skipped';
+}
+
+/**
+ * Photos tab: opens the first photo, then steps through the viewer with its "next" arrow.
+ * Photos already collected are passed over without being read. The walk ends when the number is
+ * reached, when the viewer comes back to a photo already seen (it wraps around after the last),
+ * or when there is no next photo; the app is then told how far it went.
+ */
+async function walkPhotos(job, tabId, firstUrl, { count, requireArticle, pageName }) {
+  const walk = { photos: 0, known: 0, noArticle: 0, reachedEnd: false };
+  const seen = new Set();
+  let created = 0;
+
+  await loadUrl(tabId, firstUrl);
+  await sleep(between(2500, 4000));
+
+  for (let step = 0; step < MAX_PHOTOS; step++) {
+    const { url: href } = await chrome.tabs.get(tabId);
+    const url = photoKey(href);
+    if (!url || seen.has(url)) {
+      walk.reachedEnd = true; // left the viewer, or back at a photo already seen: all were gone through
+      break;
+    }
+    seen.add(url);
+    walk.photos++;
+
+    const { fresh } = await api(job, 'filter', { urls: [url] });
+    let read = false;
+    if (!fresh.length) {
+      walk.known++;
+    } else {
+      read = true;
+      let data = {};
+      try {
+        data = await call(tabId, 'extractPhoto', { pageName });
+      } catch (e) {
+        console.warn('[FCA] extract failed', url, e);
+      }
+      const outcome = await collectOne(job, tabId, url, data, { requireArticle });
+      if (outcome === 'created') created++;
+      else if (outcome === 'no_article') walk.noArticle++;
+      else walk.known++;
+    }
+    if (created >= count) break;
+
+    const next = await call(tabId, 'nextPhoto').catch(() => ({ moved: false }));
+    if (!next.moved) {
+      walk.reachedEnd = true;
+      break;
+    }
+    await sleep(read ? between(1500, 2800) : between(700, 1200));
+  }
+  console.info('[FCA] photo walk', walk, `created ${created}`);
+  return { created, walk };
+}
+
+/** Page feed (when the Page has no Photos grid): scroll for new posts, then open each one. */
+async function readFeed(job, tabId, { count, requireArticle, pageName }) {
+  const listUrl = job.pageUrl;
+  const tried = new Set();
+  const feed = new Map();
+  let created = 0;
+  let loggedOut = false;
+
+  // Several passes: when posts without an article link are skipped, scroll further for more
+  for (let pass = 0; pass < 5 && created < count; pass++) {
+    if (pass > 0) {
+      await loadUrl(tabId, listUrl);
+      await sleep(between(3000, 4500));
+    }
+
+    // 1. Scroll the Page until it shows enough posts not collected or tried before
+    const want = (count - created) * (requireArticle ? 2 : 1) + 3;
+    let candidates = [];
+    let lastSize = -1;
+    let idle = 0;
+    for (let step = 0; step < 80; step++) {
+      const scan = await call(tabId, 'scanStep', { rounds: 2 });
+      loggedOut = scan.loggedOut;
+      for (const item of scan.items) {
+        const known = feed.get(item.url);
+        if (!known || (item.caption || '').length > (known.caption || '').length) feed.set(item.url, item);
+      }
+      const { fresh } = await api(job, 'filter', { urls: [...feed.keys()] });
+      candidates = fresh.filter((u) => !tried.has(u));
+      if (candidates.length >= want) break;
+      if (feed.size === lastSize) {
+        idle++;
+        if (idle >= 4 || (scan.atEnd && idle >= 2)) break;
+      } else idle = 0;
+      lastSize = feed.size;
+    }
+    if (!candidates.length) break;
+
+    // 2. Open each post: full caption, article link in the comments, then the images
+    for (const url of candidates) {
+      if (created >= count) break;
+      tried.add(url);
+      await loadUrl(tabId, url);
+      await sleep(between(2500, 4000));
+      let data = {};
+      try {
+        data = await call(tabId, 'extract', { pageName });
+      } catch (e) {
+        console.warn('[FCA] extract failed', url, e);
+      }
+      const outcome = await collectOne(job, tabId, url, data, { requireArticle, fromFeed: feed.get(url) });
+      if (outcome === 'created') created++;
+      await sleep(between(1200, 2800));
+    }
+  }
+  return { created, tried: tried.size, seen: feed.size, loggedOut };
+}
+
 async function run(job, appTabId) {
   let tabId;
   try {
-    // Photos tab first; when it shows no post photos, read the Page feed instead
-    let mode = 'photos';
-    let listUrl = photosUrl(job.pageUrl);
-    const tab = await chrome.tabs.create({ url: listUrl, active: true });
+    const tab = await chrome.tabs.create({ url: photosUrl(job.pageUrl), active: true });
     tabId = tab.id;
     await loadUrl(tabId);
     await sleep(between(3500, 5000));
-    const probe = await call(tabId, 'scanPhotos', { rounds: 1 }).catch(() => ({ items: [] }));
-    if (!probe.items.length) {
-      mode = 'feed';
-      listUrl = job.pageUrl;
-      await loadUrl(tabId, listUrl);
+    const first = await call(tabId, 'firstPhoto').catch(() => ({ url: null, loggedOut: false }));
+
+    if (!first.url && first.loggedOut) {
+      await api(job, 'finish', { error: 'Facebook asked to log in. Log in to Facebook in this Chrome, then start again.' });
+      return;
+    }
+
+    if (!first.url) {
+      // No Photos grid: read the Page feed instead
+      await loadUrl(tabId, job.pageUrl);
       await sleep(between(3500, 5000));
     }
-    const scanFn = mode === 'photos' ? 'scanPhotos' : 'scanStep';
-    const extractFn = mode === 'photos' ? 'extractPhoto' : 'extract';
-
     const pageName = await call(tabId, 'pageName');
     const { count, requireArticle = true } = await api(job, 'start', { pageName });
 
-    const tried = new Set(); // posts already opened in this run (kept or skipped)
-    const feed = new Map();
-    let created = 0;
-    let loggedOut = false;
-    let noArticle = 0;
-
-    // Several passes: when posts without an article link are skipped, scroll further for more
-    for (let pass = 0; pass < 5 && created < count; pass++) {
-      if (pass > 0) {
-        await loadUrl(tabId, listUrl);
-        await sleep(between(3000, 4500));
-      }
-
-      // 1. Scroll the Page until it shows enough posts not collected or tried before
-      const want = (count - created) * (requireArticle ? 2 : 1) + 3;
-      let candidates = [];
-      let lastSize = -1;
-      let idle = 0;
-      for (let step = 0; step < 80; step++) {
-        const scan = await call(tabId, scanFn, { rounds: 2 });
-        loggedOut = scan.loggedOut;
-        for (const item of scan.items) {
-          const known = feed.get(item.url);
-          if (!known || (item.caption || '').length > (known.caption || '').length) feed.set(item.url, item);
-        }
-        const { fresh } = await api(job, 'filter', { urls: [...feed.keys()] });
-        candidates = fresh.filter((u) => !tried.has(u));
-        if (candidates.length >= want) break;
-        if (feed.size === lastSize) {
-          idle++;
-          if (idle >= 4 || (scan.atEnd && idle >= 2)) break;
-        } else idle = 0;
-        lastSize = feed.size;
-      }
-      if (!candidates.length) break;
-
-      // 2. Open each post: full caption, article link in the comments, then the images
-      for (const url of candidates) {
-        if (created >= count) break;
-        tried.add(url);
-        const fromFeed = feed.get(url);
-        await loadUrl(tabId, url);
-        await sleep(between(2500, 4000));
-
-        let data = {};
-        try {
-          data = await call(tabId, extractFn, { pageName });
-        } catch (e) {
-          console.warn('[FCA] extract failed', url, e);
-        }
-
-        // Check the article link first: no link, no download
-        if (requireArticle && !data.articleUrl) {
-          noArticle++;
-          await api(job, 'skip', { postUrl: url, reason: 'no_article' });
-          await sleep(between(1200, 2200));
-          continue;
-        }
-
-        // The longest copy is the complete one (the post page usually has the full text)
-        const captions = [data.caption, fromFeed?.caption].map((c) => (c || '').trim());
-        const caption = captions.sort((a, b) => b.length - a.length)[0];
-
-        // Before downloading any image: collected before (same post, caption or article link)?
-        // Does the article link still open? The app keeps the first link that works.
-        const check = await api(job, 'check', { postUrl: url, caption, articleUrls: data.articleUrls ?? (data.articleUrl ? [data.articleUrl] : []) });
-        if (check.skip) {
-          await sleep(between(1000, 2000));
-          continue;
-        }
-        data.articleUrl = check.articleUrl ?? null;
-        let images = (data.images?.length ? data.images : fromFeed?.images ?? []).slice(0, 20);
-
-        // The post shows reduced images; each photo page has the full-size one
-        if (data.photoLinks?.length) {
-          const full = [];
-          for (const link of data.photoLinks) {
-            await loadUrl(tabId, link);
-            await sleep(between(1800, 2800));
-            const big = await call(tabId, 'photo').catch(() => null);
-            if (big?.src) full.push(big.src);
-          }
-          if (full.length >= images.length) images = full;
-        }
-
-        const form = new FormData();
-        form.set('postUrl', url);
-        form.set('caption', caption);
-        if (data.articleUrl) form.set('articleUrl', data.articleUrl);
-        for (const [i, src] of images.entries()) {
-          try {
-            const { blob, name } = await downloadImage(src, i);
-            form.append('images', blob, name);
-          } catch (e) {
-            console.warn('[FCA] image download failed', src, e);
-          }
-        }
-        const result = await api(job, 'posts', form);
-        if (result.status === 'created') created++;
-        await sleep(between(1500, 3000));
-      }
-    }
-
-    if (!created && !tried.size) {
-      const reason = loggedOut
-        ? 'Facebook asked to log in. Log in to Facebook in this Chrome, then start again.'
-        : feed.size
-          ? 'All posts the Page showed were already collected.'
-          : 'No posts found on this Page.';
-      await api(job, 'finish', feed.size && !loggedOut ? {} : { error: reason });
+    if (first.url) {
+      const { walk } = await walkPhotos(job, tabId, first.url, { count, requireArticle, pageName });
+      await api(job, 'finish', { walk });
       return;
     }
-    if (noArticle) console.info(`[FCA] skipped ${noArticle} post(s) without an article link`);
 
+    const res = await readFeed(job, tabId, { count, requireArticle, pageName });
+    if (!res.created && !res.tried) {
+      const reason = res.loggedOut
+        ? 'Facebook asked to log in. Log in to Facebook in this Chrome, then start again.'
+        : res.seen
+          ? null
+          : 'No posts found on this Page.';
+      await api(job, 'finish', reason ? { error: reason } : {});
+      return;
+    }
     await api(job, 'finish', {});
   } catch (err) {
     if (!(err instanceof StopError)) {

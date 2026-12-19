@@ -364,9 +364,9 @@ export async function autoPublishPost(
     try {
       translated = await ask();
     } catch (err) {
-      // A per-minute limit while several articles run at once: wait once, then try again
-      if (!(err instanceof HttpError && err.code === 'AI_QUOTA')) throw err;
-      await sleep(RATE_LIMIT_WAIT_MS);
+      // A per-minute limit (wait for it to clear) or a slow/stuck AI service (short pause): try once more
+      if (!(err instanceof HttpError && ['AI_QUOTA', 'AI_ERROR'].includes(err.code ?? ''))) throw err;
+      await sleep(err.code === 'AI_QUOTA' ? RATE_LIMIT_WAIT_MS : 30_000);
       translated = await ask();
     }
     if (!translated.title.trim() || !translated.content.trim()) throw badRequest('The translation came back empty');

@@ -45,4 +45,13 @@ export const extSkipSchema = z.object({
 
 export const extFinishSchema = z.object({
   error: z.string().trim().max(1000).optional(),
+  /** How far the walk through the Page's photo viewer went (photos mode). */
+  walk: z
+    .object({
+      photos: z.number().int().min(0),
+      known: z.number().int().min(0),
+      noArticle: z.number().int().min(0),
+      reachedEnd: z.boolean(),
+    })
+    .optional(),
 });

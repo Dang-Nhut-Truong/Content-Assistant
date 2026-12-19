@@ -15,7 +15,7 @@ import { checkLink } from '../../../utils/link-check.js';
 import { imageHash } from '../../../lib/dedupe.js';
 import { autoPublishPost } from '../../wordpress/wordpress.service.js';
 import { withPostSlot } from '../../../lib/post-queue.js';
-import type { createJobSchema, extPostSchema } from './jobs.schema.js';
+import type { createJobSchema, extFinishSchema, extPostSchema } from './jobs.schema.js';
 
 /** A running job whose extension has been silent this long is considered dead. */
 const STALE_AFTER_MS = 10 * 60_000;
@@ -282,11 +282,17 @@ export async function extSkip(job: CollectJob, reason: 'no_article' | 'empty') {
   return { status: 'skipped' as const, reason };
 }
 
-export async function extFinish(job: CollectJob, error?: string) {
+export async function extFinish(job: CollectJob, error?: string, walk?: z.infer<typeof extFinishSchema>['walk']) {
   const fresh = await prisma.collectJob.findUniqueOrThrow({ where: { id: job.id } });
   const status = error ? 'FAILED' : 'DONE';
   let message = error ?? `Collected ${fresh.collected} of ${fresh.requested} post(s)`;
-  if (!error && fresh.collected < fresh.requested) {
+  if (!error && walk && walk.reachedEnd) {
+    const parts = [`${walk.known} already collected`];
+    if (walk.noArticle) parts.push(`${walk.noArticle} without an article link`);
+    message += ` - went through all ${walk.photos} photo(s) of the Page (${parts.join(', ')}). No more new posts.`;
+  } else if (!error && walk) {
+    message += ` - looked at ${walk.photos} photo(s) of the Page (${walk.known} already collected)`;
+  } else if (!error && fresh.collected < fresh.requested) {
     message += ` - the Page did not show more new posts${fresh.skipped ? ` (${fresh.skipped} skipped)` : ''}`;
   }
   await prisma.collectJob.update({ where: { id: job.id }, data: { status, message, finishedAt: new Date(), lastSeenAt: new Date() } });
@@ -310,6 +316,9 @@ async function bump(job: CollectJob, data: { skipped: { increment: number } }, m
 const exhausted = new Map<string, CaptionEngine>();
 
 const RATE_LIMIT_WAIT_MS = 60_000;
+/** Errors of a slow or briefly broken AI service, worth one more try after a pause. */
+const TRANSIENT_CODES = new Set(['AI_TIMEOUT', 'AI_PROVIDER_ERROR']);
+const TRANSIENT_WAIT_MS = 30_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -363,6 +372,12 @@ async function translateQueuedCaption(jobId: string, postId: string, language: s
       } catch (first) {
         // Many captions at once can hit a per-minute limit: wait for it to clear and try once more
         // before treating the engine as out of quota for the rest of the run
+        // A slow/stuck AI service (time-out, 5xx): wait a little and try again
+        if (first instanceof HttpError && TRANSIENT_CODES.has(first.code ?? '')) {
+          await sleep(TRANSIENT_WAIT_MS);
+          await attempt();
+          return;
+        }
         if (!(first instanceof HttpError && first.code === 'AI_QUOTA') || exhausted.get(jobId) === engine) throw first;
         await sleep(RATE_LIMIT_WAIT_MS);
         if (exhausted.get(jobId) === engine) throw first;

@@ -71,5 +71,6 @@ extensionRouter.post('/:id/skip', async (req, res) => {
 
 extensionRouter.post('/:id/finish', async (req, res) => {
   const job = await service.authorizeExtension(idParam(req), token(req));
-  res.json(await service.extFinish(job, body(req, extFinishSchema).error));
+  const { error, walk } = body(req, extFinishSchema);
+  res.json(await service.extFinish(job, error, walk));
 });
