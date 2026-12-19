@@ -19,3 +19,24 @@ test('posts are processed TRANSLATE_CONCURRENCY at a time, in order', async () =
   assert.equal(peak, env.TRANSLATE_CONCURRENCY);
   assert.deepEqual(started, [0, 1, 2, 3, 4, 5, 6]);
 });
+
+test('a stopped post is dropped from the line, and a running one frees its place at once', async () => {
+  const { ticket, stopPost, StoppedError } = await import('./post-queue.js');
+  const blockers = Array.from({ length: env.TRANSLATE_CONCURRENCY }, (_, i) => {
+    const t = ticket(`busy-${i}`);
+    return withPostSlot(() => new Promise((r) => setTimeout(r, 5000)), t).catch((e) => e);
+  });
+  let ranWaiting = false;
+  const waitingTicket = ticket('waiting');
+  const waitingJob = withPostSlot(async () => { ranWaiting = true; }, waitingTicket).catch((e) => e);
+  stopPost('waiting');
+  const started = Date.now();
+  for (let i = 0; i < env.TRANSLATE_CONCURRENCY; i++) stopPost(`busy-${i}`);
+  const results = await Promise.all(blockers);
+  assert.ok(results.every((r) => r instanceof StoppedError));
+  assert.ok((await waitingJob) instanceof StoppedError);
+  assert.equal(ranWaiting, false);
+  assert.ok(Date.now() - started < 1000);
+  // The line is free again
+  assert.equal(await withPostSlot(async () => 'ok', ticket('later')), 'ok');
+});

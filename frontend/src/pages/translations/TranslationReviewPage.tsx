@@ -2,7 +2,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, MessageSquareText } from 'lucide-react';
 import { PageHeader, QueryState, StatusBadge, Tabs, WorkflowBadge } from '@/components/ui';
-import { AiSetupNotice } from '@/components/layout/AiSetupNotice';
+import { TranslatorNotice } from '@/components/layout/TranslatorNotice';
 import { get } from '@/services/api';
 import type { PostDetail } from '@/types';
 import { CaptionReview } from './CaptionReview';
@@ -23,7 +23,7 @@ export function TranslationReviewPage() {
             title={<span className="flex flex-wrap items-center gap-3">Translation review <WorkflowBadge status={post.status} /></span>}
             description={<>Post from {post.source?.name ?? 'unknown source'} · <Link className="text-brand-600 hover:underline" to={`/posts/${post.id}`}>open post</Link></>}
           />
-          <div className="mb-4"><AiSetupNotice /></div>
+          <div className="mb-4"><TranslatorNotice /></div>
           <div className="mb-5">
             <Tabs
               value={tab}

@@ -28,40 +28,8 @@ const schema = z.object({
   MAX_IMAGE_SIZE_MB: z.coerce.number().positive().default(15),
   MAX_VIDEO_SIZE_MB: z.coerce.number().positive().default(500),
 
-  /** Default AI provider (others can still be chosen per translation when their key is set). */
-  AI_PROVIDER: z.preprocess(emptyToUndefined, z.enum(['anthropic', 'openai', 'gemini', 'mistral', 'groq', 'openrouter', 'custom']).default('anthropic')),
-  AI_MODEL: optionalString,
-  /** Per request; for streamed replies (CUSTOM_STREAM) it is the longest silence allowed, not the total time. */
-  AI_TIMEOUT_MS: z.coerce.number().positive().default(180_000),
-  /** Collected posts processed at the same time (caption + WordPress article each); the rest wait in line. */
+  /** Collected posts published on WordPress at the same time; the rest wait in line. */
   TRANSLATE_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(2),
-  ANTHROPIC_API_KEY: optionalString,
-  OPENAI_API_KEY: optionalString,
-  OPENAI_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().default('https://api.openai.com/v1')),
-  GEMINI_API_KEY: optionalString,
-  /** Gemini 3+ reasoning effort: 'low' keeps token use (and free-tier quota) small. */
-  GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high']).default('low'),
-  MISTRAL_API_KEY: optionalString,
-  GROQ_API_KEY: optionalString,
-  OPENROUTER_API_KEY: optionalString,
-  /** Any other OpenAI-compatible endpoint (base URL ending in /v1). */
-  CUSTOM_API_KEY: optionalString,
-  CUSTOM_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
-  CUSTOM_LABEL: z.preprocess(emptyToUndefined, z.string().default('Custom AI')),
-  /** Stream replies (avoids the 100 s Cloudflare cut-off, error 524). */
-  CUSTOM_STREAM: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')).transform((v) => v === 'true'),
-  /** Optional reasoning effort for reasoning models: none | minimal | low | medium | high ('none' is by far the fastest; translation needs no reasoning). */
-  CUSTOM_REASONING_EFFORT: z.preprocess(emptyToUndefined, z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional()),
-  /** Per-provider model overrides (AI_MODEL applies to AI_PROVIDER). */
-  ANTHROPIC_MODEL: optionalString,
-  OPENAI_MODEL: optionalString,
-  GEMINI_MODEL: optionalString,
-  MISTRAL_MODEL: optionalString,
-  GROQ_MODEL: optionalString,
-  OPENROUTER_MODEL: optionalString,
-  CUSTOM_MODEL: optionalString,
-  /** DeepL key (free keys end with ":fx"): caption translator. */
-  DEEPL_API_KEY: optionalString,
 
   FACEBOOK_OEMBED_ACCESS_TOKEN: optionalString,
 

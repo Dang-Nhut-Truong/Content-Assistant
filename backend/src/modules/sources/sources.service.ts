@@ -73,6 +73,12 @@ export async function updateSource(id: string, input: UpdateInput, userId?: stri
   return source;
 }
 
+export async function resetWalk(id: string) {
+  await getSource(id);
+  await prisma.source.update({ where: { id }, data: { walkHead: null, walkTail: null, walkTailUrl: null, walkDone: false, walkAt: null } });
+  return getSource(id);
+}
+
 export async function deleteSource(id: string, userId?: string) {
   const source = await getSource(id);
   // Posts keep their data; their sourceId is set to NULL by the FK rule.

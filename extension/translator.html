@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FCA – Chrome translator</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; display: grid; place-items: center; min-height: 100vh; }
+      main { max-width: 520px; padding: 32px; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 20px rgb(15 23 42 / 0.06); }
+      h1 { font-size: 20px; margin: 0 0 8px; }
+      p { margin: 8px 0; color: #475569; }
+      button { margin-top: 16px; font: inherit; font-weight: 600; color: #fff; background: #2563eb; border: 0; border-radius: 10px; padding: 12px 20px; cursor: pointer; }
+      button:hover { background: #1d4ed8; }
+      button[hidden] { display: none; }
+      #status { font-weight: 600; color: #0f172a; }
+      .bar { height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 12px; }
+      .bar > div { height: 100%; width: 0; background: #2563eb; transition: width 0.3s; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Chrome translator</h1>
+      <p>This tab translates the collected posts with the translator built into Chrome, on this computer. Keep it open while the collection runs; it closes by itself at the end.</p>
+      <p id="status">Ready.</p>
+      <button id="allow" hidden>Allow Chrome to download the translator</button>
+      <div class="bar"><div id="progress"></div></div>
+    </main>
+    <script src="translator.js"></script>
+  </body>
+</html>

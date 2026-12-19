@@ -6,30 +6,47 @@ import { Check, ExternalLink, FileText, RefreshCw, Save, Sparkles, X } from 'luc
 import { Button, Card, CardBody, CardHeader, EmptyState, Field, StatusBadge, useConfirm } from '@/components/ui';
 import { RichTextEditor } from '@/components/editor/RichTextEditor';
 import { useTranslators } from '@/hooks/useTranslators';
+import { translateInBrowser } from '@/lib/browserTranslator';
 import { errorMessage, patch, post as apiPost } from '@/services/api';
 import type { PostDetail, Translation } from '@/types';
 import { TranslationWarning } from '@/components/translations/TranslationWarning';
 import { toastTranslationError, toastTranslationWarning } from '@/lib/translationToasts';
 import { VersionHistory } from './VersionHistory';
 
-type Mode = 'translate' | 'rewrite' | 'summarize';
+/** Article text as plain paragraphs (the original may be HTML from the Article Manager editor). */
+function toPlain(content: string) {
+  if (!/<[a-z][\s\S]*>/i.test(content)) return content;
+  const doc = new DOMParser().parseFromString(content, 'text/html');
+  return [...doc.body.querySelectorAll('h1,h2,h3,h4,p,li,blockquote')]
+    .map((el) => (/^H\d$/.test(el.tagName) ? '## ' : el.tagName === 'LI' ? '• ' : '') + (el.textContent ?? '').trim())
+    .filter((t) => t.replace(/^(## |• )/, ''))
+    .join('\n\n') || (doc.body.textContent ?? '');
+}
+
+const escapeHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Plain paragraphs back to simple HTML for the editor. */
+function toHtml(text: string) {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => (p.startsWith('## ') ? `<h2>${escapeHtml(p.slice(3))}</h2>` : `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`))
+    .join('');
+}
 
 export function ArticleReview({ post }: { post: PostDetail }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  // Articles need an AI provider (title, SEO fields, slug): DeepL is not offered here
-  const translators = useTranslators({ includeDeepl: false });
-  const [chosenEngine, setEngine] = useState<string | null>(null);
-  const engine = chosenEngine ?? translators.fallback;
-  const aiReady = translators.isAvailable(engine);
+  const translators = useTranslators();
+  const aiReady = translators.available;
   const article = post.article;
   const versions = useMemo(() => post.translations.filter((t) => t.kind === 'ARTICLE'), [post.translations]);
   const usable = versions.filter((t) => t.status !== 'FAILED');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = versions.find((t) => t.id === selectedId) ?? usable[0] ?? null;
   const [draft, setDraft] = useState({ editedTitle: '', editedText: '', seoTitle: '', metaDescription: '', slug: '' });
-  const [mode, setMode] = useState<Mode>(article?.usagePermission === 'SUMMARY_ONLY' ? 'summarize' : 'translate');
-  const [instructions, setInstructions] = useState('');
+  const [progress, setProgress] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft({
@@ -48,7 +65,24 @@ export function ArticleReview({ post }: { post: PostDetail }) {
   };
 
   const translate = useMutation({
-    mutationFn: () => apiPost<Translation>(`/translations/article/${post.id}`, { engine, mode, instructions: instructions || null }),
+    mutationFn: async () => {
+      // Chrome's translator runs here in the page; the server saves the result as a new version
+      try {
+        const plain = toPlain(article?.originalContent ?? '');
+        const [title, content] = await translateInBrowser([article?.originalTitle ?? '', plain], {
+          source: post.collectSettings?.language ?? post.originalLanguage,
+          target: 'fi',
+          sample: plain,
+          onStatus: setProgress,
+        });
+        return await apiPost<Translation>(`/translations/article/${post.id}`, {
+          title: title || content.split('\n')[0].slice(0, 200),
+          content: toHtml(content),
+        });
+      } finally {
+        setProgress(null);
+      }
+    },
     onSuccess: (t) => { toast.success(`Article translated (v${t.version})`); toastTranslationWarning(t); setSelectedId(t.id); refresh(); },
     onError: (err) => { toastTranslationError(err); refresh(); },
   });
@@ -114,25 +148,20 @@ export function ArticleReview({ post }: { post: PostDetail }) {
         <CardHeader title={<span className="flex items-center gap-2">Finnish article {selected && <StatusBadge status={selected.status} />}</span>} description={selected ? `Version ${selected.version} · ${selected.mode}` : 'Not translated yet'} />
         <CardBody className="space-y-4">
           <TranslationWarning text={selected?.warning} />
-          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-            <select className="field" value={engine} onChange={(e) => setEngine(e.target.value)} aria-label="Translate with">
-              {translators.options.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}{o.available ? '' : ' - not set up'}
-                </option>
-              ))}
-            </select>
-            <select className="field" value={mode} onChange={(e) => setMode(e.target.value as Mode)} aria-label="Translation mode">
-              <option value="translate" disabled={article.usagePermission === 'SUMMARY_ONLY'}>Full translation</option>
-              <option value="rewrite">Editorial rewrite for Finnish readers</option>
-              <option value="summarize">Finnish summary</option>
-            </select>
-            <Button icon={usable.length ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />} loading={translate.isPending} disabled={!aiReady || article.usagePermission === 'NOT_PERMITTED'} onClick={() => translate.mutate()}>
-              {usable.length ? 'Regenerate' : 'Translate'}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              icon={usable.length ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
+              loading={translate.isPending}
+              disabled={!aiReady || article.usagePermission === 'NOT_PERMITTED' || article.usagePermission === 'SUMMARY_ONLY'}
+              title={aiReady ? 'Translate with Chrome\'s built-in translator' : 'Needs Chrome 138 or newer'}
+              onClick={() => translate.mutate()}
+            >
+              {usable.length ? 'Translate again' : 'Translate'}
             </Button>
+            {progress && <span className="text-sm text-slate-500">{progress}</span>}
+            {article.usagePermission === 'SUMMARY_ONLY' && <span className="text-sm text-amber-700">This article may only be summarised: write the Finnish summary in the Article Manager.</span>}
           </div>
-          <input className="field" value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Optional instructions (tone, length, focus…)" />
-          {translate.isPending && <p className="text-xs text-slate-500">Translating the article — long articles can take a few minutes…</p>}
+          {translate.isPending && <p className="text-xs text-slate-500">Translating the article in Chrome…</p>}
 
           {editable ? (
             <>
@@ -160,7 +189,7 @@ export function ArticleReview({ post }: { post: PostDetail }) {
             </>
           ) : (
             <div className="rounded-lg border border-dashed border-slate-300 px-4 py-10 text-center text-sm text-slate-500">
-              {aiReady ? 'Choose a mode and click “Translate”.' : 'Configure an AI provider, or write the Finnish article directly in the Article Manager.'}
+              {aiReady ? 'Click “Translate” to translate it with Chrome.' : 'Open the app in Chrome 138 or newer to translate, or write the Finnish article directly in the Article Manager.'}
               <div className="mt-3"><Link to={`/articles/${article.id}`}><Button variant="secondary" size="sm">Write in Article Manager</Button></Link></div>
             </div>
           )}

@@ -1,24 +1,22 @@
 import { z } from 'zod';
 
-const AI_ENGINES = ['ai', 'anthropic', 'openai', 'gemini', 'mistral', 'groq', 'openrouter', 'custom'] as const;
-/** "ai" = the default AI provider; a provider id = that provider; "deepl" = DeepL (captions only). */
-export const aiEngineSchema = z.enum(AI_ENGINES);
+/** The only translator: Chrome's built-in translator, run in the app page or the extension. */
+export const captionEngineSchema = z.enum(['browser']);
 
-export const captionEngineSchema = z.enum([...AI_ENGINES, 'deepl']);
-
+/** A caption translated by Chrome's translator in the page: the server saves it as a new version. */
 export const translateCaptionSchema = z.object({
-  engine: captionEngineSchema.default('ai'),
-  instructions: z.string().trim().max(2000).optional().nullable(),
+  engine: captionEngineSchema.default('browser'),
   sourceLanguage: z.string().trim().min(2).max(10).optional(),
-  /** Language to translate into (default Finnish). */
+  /** Language it was translated into (default Finnish). */
   targetLanguage: z.string().trim().min(2).max(10).default('fi'),
+  text: z.string().trim().min(1, 'The translation is empty').max(60_000),
 });
 
+/** An article translated by Chrome's translator in the page. */
 export const translateArticleSchema = z.object({
-  engine: aiEngineSchema.default('ai'),
-  mode: z.enum(['translate', 'rewrite', 'summarize']).default('translate'),
-  instructions: z.string().trim().max(2000).optional().nullable(),
   sourceLanguage: z.string().trim().min(2).max(10).optional(),
+  title: z.string().trim().min(1).max(1000),
+  content: z.string().trim().min(1).max(500_000),
 });
 
 export const manualCaptionSchema = z.object({ text: z.string().trim().min(1, 'Caption text is required').max(20_000) });

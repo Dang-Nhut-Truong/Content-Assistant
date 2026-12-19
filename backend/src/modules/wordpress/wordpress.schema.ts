@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { captionEngineSchema } from '../translation/translation.schema.js';
 
 export const siteSchema = z.object({
   name: z.string().trim().max(100).optional(),
@@ -19,9 +18,12 @@ export const updateSiteSchema = z.object({
 
 export const retryPublishSchema = z.object({
   siteId: z.string().optional(),
-  /** Translator for the article: an AI provider id, "ai" (default provider) or "deepl". */
-  engine: captionEngineSchema.optional(),
-  targetLanguage: z.string().max(10).optional(),
+  /** The article as translated by Chrome's translator in the page (from GET /posts/:id/article). */
+  translated: z.object({
+    title: z.string().trim().min(1).max(1000),
+    content: z.string().trim().min(1).max(500_000),
+    sourceUrl: z.string().trim().url().max(2000),
+  }),
 });
 
 export const publishSchema = z.object({

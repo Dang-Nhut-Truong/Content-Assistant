@@ -8,6 +8,7 @@ import { logHistory, recomputeStatus } from '../workflow/workflow.service.js';
 import { integrations, type UrlPreview } from './integrations/index.js';
 import type { postFieldsSchema, updatePostSchema } from './posts.schema.js';
 import { captionHash, imageHash } from '../../lib/dedupe.js';
+import { STOPPED_MESSAGE, stopPost } from '../../lib/post-queue.js';
 
 type CreateInput = z.infer<typeof postFieldsSchema>;
 type UpdateInput = z.infer<typeof updatePostSchema>;
@@ -215,9 +216,50 @@ export async function deletePost(id: string, userId?: string) {
     include: { images: { select: { storagePath: true } }, videos: { select: { storagePath: true } } },
   });
   if (!post) throw notFound('Post');
+  stopPost(id); // nothing keeps translating or publishing a deleted post
   await prisma.contentPost.delete({ where: { id } });
   await Promise.all([...post.images, ...post.videos].map((m) => deleteStoredFile(m.storagePath)));
   await logHistory({ entityType: 'post', entityId: id, action: 'post_deleted', message: 'Post and its media deleted', userId });
+}
+
+/** Deletes several posts (with their media). Returns how many were deleted. */
+export async function deletePosts(ids: string[], userId?: string) {
+  let deleted = 0;
+  for (const id of new Set(ids)) {
+    try {
+      await deletePost(id, userId);
+      deleted++;
+    } catch (err) {
+      if (!(err instanceof Error && /not found/i.test(err.message))) throw err;
+    }
+  }
+  return { deleted };
+}
+
+/**
+ * Stops the background work on posts: caption translation and WordPress publishing that are
+ * waiting in line or running. A stopped article is never published; Retry starts it again.
+ */
+export async function stopPosts(ids: string[] | 'all', userId?: string) {
+  const running = await prisma.contentPost.findMany({
+    where: {
+      ...(ids === 'all' ? {} : { id: { in: ids } }),
+      OR: [{ captionStatus: 'PENDING' }, { wpStatus: { in: ['QUEUED', 'PENDING'] } }],
+    },
+    select: { id: true, captionStatus: true, wpStatus: true },
+  });
+  for (const p of running) {
+    stopPost(p.id);
+    await prisma.contentPost.update({
+      where: { id: p.id },
+      data: {
+        ...(p.captionStatus === 'PENDING' ? { captionStatus: 'NONE' } : {}),
+        ...(p.wpStatus === 'QUEUED' || p.wpStatus === 'PENDING' ? { wpStatus: 'FAILED', wpError: STOPPED_MESSAGE } : {}),
+      },
+    });
+    await logHistory({ postId: p.id, entityType: 'post', action: 'work_stopped', message: 'Translation / publishing stopped by the user', userId });
+  }
+  return { stopped: running.length };
 }
 
 export async function addImages(postId: string, files: Express.Multer.File[], userId?: string) {

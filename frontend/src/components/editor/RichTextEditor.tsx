@@ -28,7 +28,7 @@ export function RichTextEditor({
     onUpdate: ({ editor }) => onChange(editor.isEmpty ? '' : editor.getHTML()),
   });
 
-  // Sync external value changes (e.g. after AI translation)
+  // Sync external value changes (e.g. after a new translation)
   useEffect(() => {
     if (editor && value !== (editor.isEmpty ? '' : editor.getHTML())) {
       editor.commands.setContent(value || '', { emitUpdate: false });

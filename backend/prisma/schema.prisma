@@ -120,6 +120,16 @@ model Source {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  /// Where the photo walk got to, so the next run does not start over (photo keys: https://www.facebook.com/photo/?fbid=…).
+  /// Newest photo of the part already gone through (from the top of the Photos tab).
+  walkHead    String?
+  /// Furthest photo reached, and its full viewer address (keeps the set=pb.… of the Page's photos).
+  walkTail    String?
+  walkTailUrl String?
+  /// The walk has been through every photo of the Page once: only new photos need looking at.
+  walkDone    Boolean  @default(false)
+  walkAt      DateTime?
+
   posts       ContentPost[]
   collectJobs CollectJob[]
 

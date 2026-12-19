@@ -43,6 +43,11 @@ export interface Source {
   description: string | null;
   isActive: boolean;
   postCount: number;
+  /** Photo walk marks: the next run goes on from here (see the Collect page). */
+  walkHead: string | null;
+  walkTail: string | null;
+  walkDone: boolean;
+  walkAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -274,18 +279,8 @@ export interface UrlPreview {
   integrationsUsed: string[];
 }
 
-export interface AiStatus {
-  provider: string;
-  providerLabel: string;
-  model: string;
-  configured: boolean;
-  credentialEnv: string;
-  available: { id: string; label: string; defaultModel: string; model?: string; credentialEnv: string; configured: boolean }[];
-}
-
 export interface Settings {
-  ai: AiStatus;
-  deepl: { configured: boolean; plan: 'free' | 'pro' | null; credentialEnv: string };
+  translator: { id: 'browser'; label: string };
   database: string;
   storage: { maxImageSizeMb: number; maxVideoSizeMb: number };
   googleFlowUrl: string;

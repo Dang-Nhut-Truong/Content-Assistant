@@ -3,7 +3,7 @@
 A web application for preparing Finnish social-media content for **manual** publishing:
 
 1. Collect posts (caption, AI images, related article URL) from selected Facebook Pages
-2. Translate captions into natural Finnish (AI, with human review)
+2. Translate captions and news articles into Finnish with Chrome's built-in translator (free, on your computer), with human review
 3. Generate videos with Google Flow (manual-assisted workflow)
 4. Translate / editorially adapt the related article into Finnish
 5. Bundle video + Finnish caption + Finnish article + source links into a **content package**
@@ -18,7 +18,7 @@ A web application for preparing Finnish social-media content for **manual** publ
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS v4, React Router 7, TanStack Query, TipTap, Lucide |
 | Backend  | Node.js, Express 5, TypeScript, Zod, Multer, Axios |
 | Database | PostgreSQL 17 + Prisma ORM |
-| AI       | Provider-independent: Anthropic Claude (default), OpenAI (or compatible), Google Gemini |
+| Translation | Chrome's built-in translator (Translator API, Chrome 138+), run in the app page or the extension |
 
 ## Project structure
 
@@ -32,7 +32,6 @@ A web application for preparing Finnish social-media content for **manual** publ
 │       ├── lib/             prisma client, media storage
 │       ├── middleware/      auth, validation, uploads, error handling
 │       ├── modules/         one folder per domain module
-│       │   ├── ai/              provider abstraction + providers
 │       │   ├── articles/        article manager + metadata extractor
 │       │   ├── auth/
 │       │   ├── collector/       posts, images, integrations, automatic collection runs (jobs/)
@@ -71,7 +70,7 @@ npm install              # installs both workspaces + generates the Prisma clien
 npm run setup            # creates backend/.env with a random JWT secret
 ```
 
-Edit `backend/.env`: set `ADMIN_EMAIL` / `ADMIN_PASSWORD`, and an AI key (see below).
+Edit `backend/.env`: set `ADMIN_EMAIL` / `ADMIN_PASSWORD`, (no translation key is needed: Chrome translates).
 
 ```bash
 # terminal 1 - database (keep it running)
@@ -122,16 +121,11 @@ Behind a reverse proxy with HTTPS, set `NODE_ENV=production` so session cookies 
 | `SESSION_TTL_HOURS` | no | Login session length (default 168) |
 | `STORAGE_DIR` | no | Media folder (default `storage/`) |
 | `MAX_IMAGE_SIZE_MB`, `MAX_VIDEO_SIZE_MB` | no | Upload limits (15 / 500) |
-| `AI_PROVIDER` | no | `anthropic` (default), `openai` or `gemini` |
-| `AI_MODEL` | no | Override the provider's default model |
-| `ANTHROPIC_API_KEY` | for Claude | Default model `claude-opus-5-5` |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | for OpenAI | Works with any OpenAI-compatible endpoint |
-| `GEMINI_API_KEY` | for Gemini | Default model `gemini-2.5-pro` |
-| `AI_TIMEOUT_MS` | no | Translation request timeout (default 180000) |
+| `TRANSLATE_CONCURRENCY` | no | Collected posts published on WordPress at the same time (default 2) |
 | `FACEBOOK_OEMBED_ACCESS_TOKEN` | no | Meta app token with *oEmbed Read* — enables official post previews |
 | `GOOGLE_FLOW_URL` | no | Link used by the "Open Google Flow" buttons |
 
-Without an AI key the app still works: the Settings page shows setup instructions, translation buttons are disabled, and Finnish texts can be written manually. A translation is never faked.
+Translation needs Chrome 138 or newer (its built-in translator). In another browser the translate buttons are disabled and Finnish texts can be written manually. A translation is never faked.
 
 ## Scripts
 

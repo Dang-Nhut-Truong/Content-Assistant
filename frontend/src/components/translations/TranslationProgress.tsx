@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
  */
 const STORE_KEY = 'fca.translateSpeed';
 /** Default milliseconds per 1,000 characters when an engine has not been measured yet. */
-const DEFAULT_MS_PER_K: Record<string, number> = { deepl: 800, gemini: 4000, groq: 3000, openrouter: 12000, mistral: 4000, custom: 5000 };
+const DEFAULT_MS_PER_K: Record<string, number> = { browser: 1500 };
 const BASE_MS = 3000;
 
 type Speeds = Record<string, number>;

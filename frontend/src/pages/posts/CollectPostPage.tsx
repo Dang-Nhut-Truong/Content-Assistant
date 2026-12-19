@@ -7,7 +7,7 @@ export function CollectPostPage() {
   const [params] = useSearchParams();
   return (
     <>
-      <PageHeader title="Collect posts" description="Collect the newest posts of a Facebook Page automatically." back={{ to: '/posts', label: 'Collected posts' }} />
+      <PageHeader title="Collect posts" back={{ to: '/posts', label: 'Collected posts' }} />
       <AutoCollectPanel initialPageUrl={params.get('page') ?? ''} />
     </>
   );

@@ -4,14 +4,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Square, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, CopyButton, Field } from '@/components/ui';
-import { useTranslators, type CaptionEngine } from '@/hooks/useTranslators';
+import { useTranslators } from '@/hooks/useTranslators';
 import { TARGET_LANGUAGES, timeAgo } from '@/lib/format';
 import type { Tone } from '@/lib/status';
 import { errorMessage, get, post } from '@/services/api';
 import type { CollectJob, CollectJobStatus, Source, WordPressSite } from '@/types';
-import { COLLECT_ENGINE_KEY, WP_SITE_KEY } from '@/lib/storageKeys';
+import { WP_SITE_KEY } from '@/lib/storageKeys';
 
-const COUNTS = [1, 3, 5, 10, 15, 20, 30, 40, 50];
+/** Suggestions for the number field; any number from 1 to MAX_COUNT can be typed. */
+const COUNTS = [1, 3, 5, 10, 15, 20, 30, 40, 50, 100];
+const MAX_COUNT = 500;
 
 /** Finnish first: it is what the rest of the workflow (articles, packages) is built for. */
 
@@ -68,11 +70,9 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
   const qc = useQueryClient();
   const extension = useCollectorExtension();
   const translators = useTranslators();
-  // The translator chosen last time is kept: it translates the captions and the WordPress articles of a run
-  const [chosenEngine, setChosenEngine] = useState<CaptionEngine | null>(() => localStorage.getItem(COLLECT_ENGINE_KEY));
-  const setEngine = (e: CaptionEngine) => { setChosenEngine(e); localStorage.setItem(COLLECT_ENGINE_KEY, e); };
-  const engine = chosenEngine && translators.options.some((o) => o.value === chosenEngine) ? chosenEngine : translators.fallback;
-  const engineReady = translators.isAvailable(engine);
+  // Chrome's built-in translator translates the captions and the WordPress articles of a run
+  const engine = translators.engine;
+  const engineReady = translators.available;
   const sources = useQuery({ queryKey: ['sources', 'all'], queryFn: () => get<Source[]>('/sources') });
   const wpSites = useQuery({ queryKey: ['wordpress', 'sites'], queryFn: () => get<WordPressSite[]>('/wordpress/sites') });
   const [publish, setPublish] = useState(true);
@@ -133,6 +133,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!extension) return toast.error('Install the FCA Collector Chrome extension first');
+    if (!(form.count >= 1 && form.count <= MAX_COUNT)) return toast.error(`Enter a number of posts from 1 to ${MAX_COUNT}`);
     start.mutate();
   };
 
@@ -142,7 +143,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
         <Card>
           <CardHeader
             title="Collect from a Facebook Page"
-            description="Paste the Page link and choose how many of its newest posts to collect. Images, caption and the article link in the comments are collected for you."
+            description="Paste a Page link, choose how many posts, press Start."
           />
           <CardBody>
             <form onSubmit={submit} className="space-y-4">
@@ -164,48 +165,45 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                 </datalist>
               </Field>
 
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Number of posts" htmlFor="a-count" hint="The newest posts that were not collected before.">
-                  <select id="a-count" className="field" value={form.count} onChange={(e) => set({ count: Number(e.target.value) })}>
-                    {COUNTS.map((n) => (
-                      <option key={n} value={n}>{n} {n === 1 ? 'post' : 'posts'}</option>
-                    ))}
-                  </select>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Number of posts" htmlFor="a-count" hint={`1 to ${MAX_COUNT}`}>
+                  <input
+                    id="a-count"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={MAX_COUNT}
+                    step={1}
+                    required
+                    list="a-counts"
+                    className="field"
+                    value={form.count || ''}
+                    onChange={(e) => set({ count: Math.min(MAX_COUNT, Math.max(0, Math.floor(Number(e.target.value) || 0))) })}
+                  />
+                  <datalist id="a-counts">
+                    {COUNTS.map((n) => <option key={n} value={n} />)}
+                  </datalist>
                 </Field>
-                <Field label="Translate captions to" htmlFor="a-lang" hint="Original language is detected.">
+                <Field label="Translate to" htmlFor="a-lang">
                   <select id="a-lang" className="field" value={form.targetLanguage} onChange={(e) => set({ targetLanguage: e.target.value })}>
                     {TARGET_LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>{l.name}</option>
                     ))}
                   </select>
                 </Field>
-                <Field label="Translate with" htmlFor="a-engine" hint="Used for captions and WordPress articles. Remembered.">
-                  <select id="a-engine" className="field" value={engine} onChange={(e) => setEngine(e.target.value as CaptionEngine)}>
-                    {translators.options.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}{o.available ? '' : ' - not set up'}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
               </div>
 
-              {translators.loaded && !engineReady && (
-                <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                  <Languages className="mt-0.5 size-4 shrink-0" />
-                  <span>
-                    This translator is not set up yet: posts are collected, but captions are not translated. Add its key in backend/.env (see{' '}
-                    <Link className="underline" to="/settings">Settings</Link>), restart the server, or choose another translator.
-                  </span>
-                </p>
+              <p className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-800">
+                <Languages className="mt-0.5 size-4 shrink-0" />
+                <span>Translated free by Chrome. First time only: click <b>Allow</b> in the &quot;Chrome translator&quot; tab.</span>
+              </p>
+              {!engineReady && (
+                <p className="text-sm text-red-600">This browser has no built-in translator: update Chrome to version 138 or newer.</p>
               )}
 
               <label className="flex items-start gap-2 text-sm text-slate-700">
                 <input type="checkbox" className="mt-0.5 size-4 rounded border-slate-300" checked={form.requireArticle} onChange={(e) => set({ requireArticle: e.target.checked })} />
-                <span>
-                  Only posts with a news article link
-                  <span className="block text-slate-500">Each post's comments are checked first; posts without a link are skipped and more posts are read until the number is reached.</span>
-                </span>
+                <span>Only posts with a news link</span>
               </label>
 
               <div className="rounded-lg border border-slate-200 p-3">
@@ -214,7 +212,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                     <input type="checkbox" className="mt-0.5 size-4 rounded border-slate-300" checked={publish && form.requireArticle} disabled={!form.requireArticle} onChange={(e) => setPublish(e.target.checked)} />
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-2">
-                        <Globe className="size-4 text-slate-400" /> Publish each article on WordPress
+                        <Globe className="size-4 text-slate-400" /> Publish on WordPress
                         {(wpSites.data?.length ?? 0) > 1 ? (
                           <select className="field h-8 w-auto py-0 text-xs" value={wpSite.id} onChange={(e) => { setWpSiteId(e.target.value); localStorage.setItem(WP_SITE_KEY, e.target.value); }}>
                             {wpSites.data!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -223,16 +221,12 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                           <strong>{wpSite.name}</strong>
                         )}
                       </span>
-                      <span className="block text-slate-500">
-                        {form.requireArticle
-                          ? 'For every collected post: open its news link, translate the title and text with the translator above, publish it with the first image, and show the new link below.'
-                          : 'Needs "Only posts with a news article link".'}
-                      </span>
+                      {!form.requireArticle && <span className="block text-slate-500">Needs &quot;Only posts with a news link&quot;.</span>}
                     </span>
                   </label>
                 ) : (
                   <p className="flex items-center gap-2 text-sm text-slate-500">
-                    <Globe className="size-4" /> To publish the articles automatically, <Link className="font-medium text-brand-600 underline" to="/wordpress">log in to your WordPress site</Link> first.
+                    <Globe className="size-4" /> To publish, <Link className="font-medium text-brand-600 underline" to="/wordpress">connect WordPress</Link> first.
                   </p>
                 )}
               </div>
@@ -241,7 +235,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                 <Button type="submit" icon={<Play className="size-4" />} loading={start.isPending} disabled={!extension || running}>
                   Start collecting
                 </Button>
-                {running && <span className="text-sm text-slate-500">A collection is running. Keep the Facebook tab open.</span>}
+                {running && <span className="text-sm text-slate-500">Running… keep the Facebook tab open.</span>}
               </div>
             </form>
           </CardBody>
@@ -269,15 +263,12 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
           <CardHeader title="How it works" />
           <CardBody>
             <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-600">
-              <li>The extension opens the Page in a new tab of your Chrome, where you are logged in to Facebook.</li>
-              <li>It scrolls until it finds the number of new posts you asked for.</li>
-              <li>It opens each post and reads the full caption, the images and the article link in the Page's comment.</li>
-              <li>Each post is saved here and its caption is translated into the language you chose.</li>
-              <li>With WordPress on, its news article is translated and published, and the new link appears under the run.</li>
+              <li>Opens the Page&apos;s photos in your Chrome.</li>
+              <li>Takes each new post: caption, image, news link.</li>
+              <li>Translates it with Chrome.</li>
+              <li>Publishes it on WordPress and shows the link.</li>
             </ol>
-            <p className="mt-3 text-xs text-slate-400">
-              It only reads what Facebook already shows you, at a human pace. It never posts, likes or comments, and never sends your Facebook login anywhere.
-            </p>
+            <p className="mt-3 text-xs text-slate-400">Only reads Facebook. Never posts or comments.</p>
           </CardBody>
         </Card>
       </div>

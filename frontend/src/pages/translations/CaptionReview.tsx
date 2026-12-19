@@ -3,7 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Check, PenLine, RefreshCw, Save, Sparkles, X } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, CopyButton, StatusBadge, useConfirm } from '@/components/ui';
-import { useTranslators, type CaptionEngine } from '@/hooks/useTranslators';
+import { useTranslators } from '@/hooks/useTranslators';
+import { translateInBrowser } from '@/lib/browserTranslator';
 import { languageName } from '@/lib/format';
 import { errorMessage, patch, post as apiPost } from '@/services/api';
 import type { PostDetail, Translation } from '@/types';
@@ -15,16 +16,13 @@ export function CaptionReview({ post }: { post: PostDetail }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const translators = useTranslators();
-  const [chosenEngine, setEngine] = useState<CaptionEngine | null>(null);
-  const engine = chosenEngine ?? translators.fallback;
-  const aiReady = translators.isAvailable(engine);
-  const engineLabel = translators.options.find((o) => o.value === engine)?.label ?? '';
+  const aiReady = translators.available;
+  const engineLabel = translators.label;
   const versions = useMemo(() => post.translations.filter((t) => t.kind === 'CAPTION'), [post.translations]);
   const usable = versions.filter((t) => t.status !== 'FAILED');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = versions.find((t) => t.id === selectedId) ?? usable[0] ?? null;
   const [text, setText] = useState('');
-  const [instructions, setInstructions] = useState('');
   const [manualMode, setManualMode] = useState(false);
 
   useEffect(() => {
@@ -38,11 +36,14 @@ export function CaptionReview({ post }: { post: PostDetail }) {
   };
 
   const translate = useMutation({
-    mutationFn: () => apiPost<Translation>(`/translations/caption/${post.id}`, { engine, instructions: instructions || null }),
+    mutationFn: async () => {
+      // Chrome's translator runs here in the page; the server saves the result as a new version
+      const [translated] = await translateInBrowser([post.originalCaption], { source: post.collectSettings?.language ?? post.originalLanguage, target: 'fi' });
+      return apiPost<Translation>(`/translations/caption/${post.id}`, { engine: translators.engine, text: translated });
+    },
     onSuccess: (t) => {
       toast.success(`Caption translated (v${t.version})`);
       toastTranslationWarning(t);
-      if (t.translatorNotes) toast.info(`Translator notes: ${t.translatorNotes}`, { duration: 8000 });
       setSelectedId(t.id);
       refresh();
     },
@@ -120,30 +121,6 @@ export function CaptionReview({ post }: { post: PostDetail }) {
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <label className="label" htmlFor="engine">Translate with</label>
-              <select id="engine" className="field" value={engine} onChange={(e) => setEngine(e.target.value as CaptionEngine)}>
-                {translators.options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}{o.available ? '' : ' - not set up'}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="label" htmlFor="instr">Instructions for the translator (optional)</label>
-              <input
-                id="instr"
-                className="field"
-                value={instructions}
-                disabled={engine === 'deepl'}
-                onChange={(e) => setInstructions(e.target.value)}
-                placeholder={engine === 'deepl' ? 'Not supported by DeepL' : 'e.g. shorter, more emotional, keep the hashtags…'}
-              />
-            </div>
-          </div>
-
           <div className="flex flex-wrap gap-2">
             {manualMode ? (
               <>
@@ -156,7 +133,7 @@ export function CaptionReview({ post }: { post: PostDetail }) {
                   icon={usable.length ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
                   loading={translate.isPending}
                   disabled={!aiReady}
-                  title={aiReady ? undefined : 'This translator is not set up in backend/.env'}
+                  title={aiReady ? 'Translate with Chrome\'s built-in translator' : 'Needs Chrome 138 or newer'}
                   onClick={() => translate.mutate()}
                 >
                   {usable.length ? 'Regenerate' : 'Translate'}
@@ -174,7 +151,7 @@ export function CaptionReview({ post }: { post: PostDetail }) {
               </>
             )}
           </div>
-          {translate.isPending && <p className="text-xs text-slate-500">Translating with {engineLabel} — this can take up to a minute…</p>}
+          {translate.isPending && <p className="text-xs text-slate-500">Translating with {engineLabel} …</p>}
         </CardBody>
       </Card>
 

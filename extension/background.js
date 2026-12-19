@@ -130,7 +130,7 @@ const MAX_PHOTOS = 2000;
  * asks the app whether it was collected before and which article link opens, then downloads the
  * images and uploads it. Returns 'created', 'no_article' or 'skipped'.
  */
-async function collectOne(job, tabId, url, data, { requireArticle, fromFeed }) {
+async function collectOne(job, tabId, url, data, { requireArticle, fromFeed, onCreated }) {
   if (requireArticle && !data.articleUrl) {
     await api(job, 'skip', { postUrl: url, reason: 'no_article' });
     return 'no_article';
@@ -172,19 +172,138 @@ async function collectOne(job, tabId, url, data, { requireArticle, fromFeed }) {
     }
   }
   const result = await api(job, 'posts', form);
-  return result.status === 'created' ? 'created' : 'skipped';
+  if (result.status !== 'created') return 'skipped';
+  if (onCreated) await onCreated(result.postId, caption, Boolean(data.articleUrl));
+  return 'created';
+}
+
+// ─── Chrome's built-in translator (translator chosen in the app: "Chrome built-in translator") ───
+
+const TRANSLATE_CHUNK = 1500;
+const sendTo = (tabId, msg) => chrome.tabs.sendMessage(tabId, msg);
+
+/** Opens the translator page in a background tab (once per run). */
+async function openTranslator() {
+  const tab = await chrome.tabs.create({ url: chrome.runtime.getURL('translator.html'), active: false });
+  await loadUrl(tab.id);
+  await sleep(300);
+  return tab.id;
+}
+
+/** Plain text in pieces of about TRANSLATE_CHUNK characters, cut at line breaks. */
+function chunks(text) {
+  const out = [];
+  let cur = '';
+  for (const line of String(text).split('\n')) {
+    if (cur && cur.length + line.length + 1 > TRANSLATE_CHUNK) {
+      out.push(cur);
+      cur = line;
+    } else cur = cur ? `${cur}\n${line}` : line;
+  }
+  out.push(cur);
+  return out;
+}
+
+/**
+ * Makes sure the translator for this language is ready. The first time Chrome needs one click to
+ * download it: the translator tab is brought to the front until the user has clicked.
+ */
+async function ensureLanguage(tr, cfg, sample, workTabId) {
+  const prep = await sendTo(tr.tabId, { type: 'tr-prepare', source: cfg.sourceLanguage, target: cfg.targetLanguage, sample });
+  if (prep?.error) throw new Error(prep.error);
+  if (!prep?.needsClick) return prep.source;
+  await chrome.tabs.update(tr.tabId, { active: true });
+  const until = Date.now() + 10 * 60_000;
+  while (Date.now() < until) {
+    await sleep(2000);
+    const r = await sendTo(tr.tabId, { type: 'tr-ready' });
+    if (r?.ok) {
+      await chrome.tabs.update(workTabId, { active: true }).catch(() => {});
+      return r.source;
+    }
+  }
+  throw new Error('Chrome\'s translator was not allowed to download (click the button in the translator tab).');
+}
+
+async function translateWith(tr, source, target, text) {
+  const parts = [];
+  for (const piece of chunks(text)) {
+    const r = await sendTo(tr.tabId, { type: 'tr-translate', source, target, text: piece });
+    if (r?.error) throw new Error(r.error);
+    parts.push(r.text);
+  }
+  return parts.join('\n');
+}
+
+/** After a post is uploaded: translate its caption and its news article in Chrome, then send them to the app. */
+async function translatePost(job, cfg, tr, workTabId, postId, caption, hasArticle) {
+  const out = { postId };
+  let article = null;
+  if (cfg.publish && hasArticle) {
+    article = await api(job, 'article', { postId });
+    if (article?.error) article = null; // the app recorded why
+  }
+  const sample = article?.content || caption;
+  let source;
+  try {
+    source = await ensureLanguage(tr, cfg, sample, workTabId);
+  } catch (e) {
+    const msg = String(e?.message || e).slice(0, 900);
+    if (cfg.translateCaptions && caption) out.captionError = msg;
+    if (article) out.articleError = msg;
+    await api(job, 'translated', out);
+    return;
+  }
+  if (cfg.translateCaptions && caption) {
+    try {
+      out.caption = await translateWith(tr, source, cfg.targetLanguage, caption);
+    } catch (e) {
+      out.captionError = String(e?.message || e).slice(0, 900);
+    }
+  }
+  if (article) {
+    try {
+      const title = article.title ? await translateWith(tr, source, cfg.targetLanguage, article.title) : '';
+      const content = await translateWith(tr, source, cfg.targetLanguage, article.content);
+      out.article = { title: title || content.split('\n')[0].slice(0, 200), content, sourceUrl: article.sourceUrl };
+    } catch (e) {
+      out.articleError = `Chrome translator: ${String(e?.message || e)}`.slice(0, 900);
+    }
+  }
+  await api(job, 'translated', out);
+}
+
+/** Opens a photo address directly; true when the viewer is there (the photo still exists). */
+async function jumpTo(tabId, href) {
+  await loadUrl(tabId, href);
+  await sleep(between(2500, 4000));
+  const r = await call(tabId, 'isViewer').catch(() => ({ ok: false }));
+  return Boolean(r.ok && photoKey(r.url));
 }
 
 /**
  * Photos tab: opens the first photo, then steps through the viewer with its "next" arrow.
- * Photos already collected are passed over without being read. The walk ends when the number is
- * reached, when the viewer comes back to a photo already seen (it wraps around after the last),
- * or when there is no next photo; the app is then told how far it went.
+ * Photos already collected are passed over without being read.
+ *
+ * The Page remembers where the walk got to (marks from the app): the newest photo already gone
+ * through (head) and the furthest one reached (tail). A new run first takes the photos added since
+ * (from the first photo down to the head), then opens the tail directly and goes on from there,
+ * instead of stepping through every older photo again. When an earlier run already went through
+ * all photos (done), only the new ones are looked at.
+ *
+ * The walk ends when the number is reached, when the viewer comes back to a photo already seen (it
+ * wraps around after the last), or when there is no next photo; the app is then told how far it went.
  */
-async function walkPhotos(job, tabId, firstUrl, { count, requireArticle, pageName }) {
-  const walk = { photos: 0, known: 0, noArticle: 0, reachedEnd: false };
+async function walkPhotos(job, tabId, firstUrl, { count, requireArticle, pageName, onCreated, marks }) {
+  const walk = { photos: 0, known: 0, noArticle: 0, reachedEnd: false, resumed: false, upToDate: false };
   const seen = new Set();
+  const firstKey = photoKey(firstUrl);
+  const mark = (data) => api(job, 'mark', data).catch((e) => console.warn('[FCA] mark failed', e));
   let created = 0;
+  let lastTail = null;
+  // 'new': photos added since the last run (down to its head); 'old': from the mark on
+  let phase = marks?.head ? 'new' : 'old';
+  if (!marks?.head && firstKey) await mark({ head: firstKey, done: false });
 
   await loadUrl(tabId, firstUrl);
   await sleep(between(2500, 4000));
@@ -192,8 +311,33 @@ async function walkPhotos(job, tabId, firstUrl, { count, requireArticle, pageNam
   for (let step = 0; step < MAX_PHOTOS; step++) {
     const { url: href } = await chrome.tabs.get(tabId);
     const url = photoKey(href);
+
+    if (phase === 'new' && url && url === marks.head) {
+      // Every new photo has been looked at: the first photo is now the newest one gone through
+      if (firstKey) await mark({ head: firstKey });
+      if (marks.done) {
+        walk.upToDate = true;
+        walk.reachedEnd = true;
+        break;
+      }
+      phase = 'old';
+      if (marks.tailUrl && marks.tail && marks.tail !== url && !seen.has(marks.tail)) {
+        if (await jumpTo(tabId, marks.tailUrl)) {
+          seen.add(url);
+          walk.resumed = true;
+          continue;
+        }
+        // The marked photo is gone: go on from here instead
+        console.info('[FCA] marked photo not found, going on from the newest old photo');
+        await loadUrl(tabId, href);
+        await sleep(between(2500, 4000));
+      }
+    }
+
     if (!url || seen.has(url)) {
-      walk.reachedEnd = true; // left the viewer, or back at a photo already seen: all were gone through
+      // Left the viewer, or back at a photo already seen: every photo was gone through
+      walk.reachedEnd = true;
+      await mark({ done: true, ...(firstKey ? { head: firstKey } : {}) });
       break;
     }
     seen.add(url);
@@ -211,16 +355,22 @@ async function walkPhotos(job, tabId, firstUrl, { count, requireArticle, pageNam
       } catch (e) {
         console.warn('[FCA] extract failed', url, e);
       }
-      const outcome = await collectOne(job, tabId, url, data, { requireArticle });
+      const outcome = await collectOne(job, tabId, url, data, { requireArticle, onCreated });
       if (outcome === 'created') created++;
       else if (outcome === 'no_article') walk.noArticle++;
       else walk.known++;
+    }
+    // Furthest photo reached among the older ones: the next run goes on from here
+    if (phase === 'old' && url !== lastTail) {
+      lastTail = url;
+      await mark({ tail: url, tailUrl: href });
     }
     if (created >= count) break;
 
     const next = await call(tabId, 'nextPhoto').catch(() => ({ moved: false }));
     if (!next.moved) {
       walk.reachedEnd = true;
+      await mark({ done: true, ...(firstKey ? { head: firstKey } : {}) });
       break;
     }
     await sleep(read ? between(1500, 2800) : between(700, 1200));
@@ -230,7 +380,7 @@ async function walkPhotos(job, tabId, firstUrl, { count, requireArticle, pageNam
 }
 
 /** Page feed (when the Page has no Photos grid): scroll for new posts, then open each one. */
-async function readFeed(job, tabId, { count, requireArticle, pageName }) {
+async function readFeed(job, tabId, { count, requireArticle, pageName, onCreated }) {
   const listUrl = job.pageUrl;
   const tried = new Set();
   const feed = new Map();
@@ -279,7 +429,7 @@ async function readFeed(job, tabId, { count, requireArticle, pageName }) {
       } catch (e) {
         console.warn('[FCA] extract failed', url, e);
       }
-      const outcome = await collectOne(job, tabId, url, data, { requireArticle, fromFeed: feed.get(url) });
+      const outcome = await collectOne(job, tabId, url, data, { requireArticle, fromFeed: feed.get(url), onCreated });
       if (outcome === 'created') created++;
       await sleep(between(1200, 2800));
     }
@@ -289,6 +439,7 @@ async function readFeed(job, tabId, { count, requireArticle, pageName }) {
 
 async function run(job, appTabId) {
   let tabId;
+  const tr = { tabId: null };
   try {
     const tab = await chrome.tabs.create({ url: photosUrl(job.pageUrl), active: true });
     tabId = tab.id;
@@ -307,15 +458,22 @@ async function run(job, appTabId) {
       await sleep(between(3500, 5000));
     }
     const pageName = await call(tabId, 'pageName');
-    const { count, requireArticle = true } = await api(job, 'start', { pageName });
+    const cfg = await api(job, 'start', { pageName });
+    const { count, requireArticle = true } = cfg;
+    let onCreated;
+    if (cfg.translator === 'browser' && (cfg.translateCaptions || cfg.publish)) {
+      tr.tabId = await openTranslator();
+      await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+      onCreated = (postId, caption, hasArticle) => translatePost(job, cfg, tr, tabId, postId, caption, hasArticle);
+    }
 
     if (first.url) {
-      const { walk } = await walkPhotos(job, tabId, first.url, { count, requireArticle, pageName });
+      const { walk } = await walkPhotos(job, tabId, first.url, { count, requireArticle, pageName, onCreated, marks: cfg.walk });
       await api(job, 'finish', { walk });
       return;
     }
 
-    const res = await readFeed(job, tabId, { count, requireArticle, pageName });
+    const res = await readFeed(job, tabId, { count, requireArticle, pageName, onCreated });
     if (!res.created && !res.tried) {
       const reason = res.loggedOut
         ? 'Facebook asked to log in. Log in to Facebook in this Chrome, then start again.'
@@ -333,6 +491,7 @@ async function run(job, appTabId) {
     }
   } finally {
     if (tabId) await chrome.tabs.remove(tabId).catch(() => {});
+    if (tr.tabId) await chrome.tabs.remove(tr.tabId).catch(() => {});
     if (appTabId) await chrome.tabs.update(appTabId, { active: true }).catch(() => {});
   }
 }

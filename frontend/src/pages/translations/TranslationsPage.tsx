@@ -2,7 +2,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Languages } from 'lucide-react';
 import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, Tabs } from '@/components/ui';
-import { AiSetupNotice } from '@/components/layout/AiSetupNotice';
+import { TranslatorNotice } from '@/components/layout/TranslatorNotice';
 import { useUrlState } from '@/hooks/useUrlState';
 import { languageName, timeAgo, truncate } from '@/lib/format';
 import { get } from '@/services/api';
@@ -41,7 +41,7 @@ export function TranslationsPage() {
   return (
     <>
       <PageHeader title="Translation Manager" description="Translate captions and articles into Finnish, then review and approve them" />
-      <div className="mb-4"><AiSetupNotice /></div>
+      <div className="mb-4"><TranslatorNotice /></div>
       <Card>
         <div className="px-4 pt-2"><Tabs tabs={FILTERS.map((t) => ({ ...t }))} value={f.filter as (typeof FILTERS)[number]['value']} onChange={(filter) => setF({ filter })} /></div>
         <div className="border-b border-slate-100 p-4"><SearchInput value={f.search} onChange={(search) => setF({ search })} placeholder="Search captions…" /></div>

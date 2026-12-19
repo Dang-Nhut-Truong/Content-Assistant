@@ -6,7 +6,7 @@
 Browser (React SPA)  ──/api, /media──▶  Express API  ──Prisma──▶  PostgreSQL
                                            │
                                            ├── storage/ (images, videos on disk)
-                                           ├── AI provider (Anthropic / OpenAI / Gemini)
+                                           ├── (translation: Chrome's built-in translator, in the browser)
                                            └── public article pages (metadata extraction)
 ```
 
@@ -22,7 +22,6 @@ Each module in `backend/src/modules/<name>/` has `*.routes.ts` (HTTP), `*.servic
 | `auth` | Login/logout, session cookie (JWT, httpOnly, SameSite=Strict), password change |
 | `sources` | Facebook Page CRUD, duplicate detection by normalised URL |
 | `collector` | Posts, image uploads, URL preview, pluggable **collector integrations** |
-| `ai` | `AiProvider` interface + Anthropic (official SDK), OpenAI, Gemini implementations |
 | `translation` | Caption/article translation, versions, edit/approve/reject, manual captions |
 | `video` | Prompt templates, Google Flow generation records, video upload/selection/download |
 | `articles` | Article editor data, usage permission, metadata/text extraction (SSRF-guarded) |
@@ -57,9 +56,9 @@ See `backend/prisma/schema.prisma`. Highlights:
 - Unique constraints: source URL, post URL, image/video storage path, translation `(postId, kind, version)`.
 - Media is stored on disk under `storage/images|videos/<yyyy>/<mm>/<uuid>.<ext>`; the database stores only paths.
 
-## AI provider abstraction
+## Translation
 
-`modules/ai/ai.types.ts` defines `AiProvider.generateJson(request, model)`. Every translation asks for a JSON object with a fixed schema (structured output where the provider supports it), which is parsed and validated. If the provider is not configured or fails, an `AiError` is thrown and surfaced to the user — no placeholder text is ever stored as a translation. Switching provider = changing `AI_PROVIDER` (+ key) in `.env`.
+Translation runs in the browser with Chrome's built-in translator (Translator API, Chrome 138+): in the app page (post page, review pages) or in the extension's "Chrome translator" tab during a collection run. The server never calls a translation service: it receives the translated text and stores it as a version to review (`provider: chrome`). No placeholder text is ever stored as a translation.
 
 ## Collector integrations
 
@@ -76,7 +75,7 @@ Facebook shows Page posts only to logged-in users, so the server cannot fetch th
 
 1. The app creates a `CollectJob` (`modules/collector/jobs/`) with a random one-off token (only its SHA-256 is stored) and hands `{ jobId, token, pageUrl, count }` to the extension through `window.postMessage` (`extension/bridge.js`, localhost only).
 2. `extension/background.js` opens the Page, scrolls with `facebook.js` until `/ext/jobs/:id/filter` reports enough posts that were not collected before, then opens each post and its photo pages.
-3. Each post is uploaded to `/ext/jobs/:id/posts` and stored through the normal `createPost` path (magic-byte image checks, article draft, workflow history). The Finnish caption translation is queued in the background, one at a time, only when an AI provider is configured.
+3. Each post is uploaded to `/ext/jobs/:id/posts` and stored through the normal `createPost` path (magic-byte image checks, article draft, workflow history). Right after the upload, the extension translates the caption and the news article with Chrome's translator and sends them to `/ext/jobs/:id/translated`; the article is then published on WordPress.
 4. The app polls `/collector/jobs`. Runs the extension never starts expire after 2 minutes; runs that go silent expire after 10 minutes.
 
 The extension uses the session the user already has. It never reads cookies, never logs in, never bypasses a CAPTCHA and never posts, likes or comments. Facebook's markup changes often, so all page-reading code lives in `extension/facebook.js`.

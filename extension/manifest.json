@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Finnish Content Assistant – Collector",
   "short_name": "FCA Collector",
-  "version": "1.6.0",
+  "version": "1.8.0",
   "description": "Collects the newest posts of a Facebook Page you can see in your own browser and sends them to your local Finnish Content Assistant.",
   "minimum_chrome_version": "116",
   "background": {

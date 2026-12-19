@@ -5,17 +5,15 @@ import { prisma } from '../../../lib/prisma.js';
 import { deleteStoredFile } from '../../../lib/storage.js';
 import { badRequest, HttpError, notFound } from '../../../utils/http-error.js';
 import { facebookPageRoot, facebookPageSlug, normalizeUrl } from '../../../utils/url.js';
-import { aiStatus } from '../../ai/ai.service.js';
-import { deeplConfigured } from '../../translation/deepl.service.js';
-import { translateCaption, type CaptionEngine } from '../../translation/translation.service.js';
+import { translateCaption } from '../../translation/translation.service.js';
 import { logHistory } from '../../workflow/workflow.service.js';
 import { createPost } from '../posts.service.js';
 import { DUPLICATE_MESSAGES, findDuplicate } from '../duplicates.js';
 import { checkLink } from '../../../utils/link-check.js';
 import { imageHash } from '../../../lib/dedupe.js';
-import { autoPublishPost } from '../../wordpress/wordpress.service.js';
-import { withPostSlot } from '../../../lib/post-queue.js';
-import type { createJobSchema, extFinishSchema, extPostSchema } from './jobs.schema.js';
+import { autoPublishPost, prepareArticle } from '../../wordpress/wordpress.service.js';
+import { ticket, withPostSlot } from '../../../lib/post-queue.js';
+import type { createJobSchema, extFinishSchema, extMarkSchema, extPostSchema, extTranslatedSchema } from './jobs.schema.js';
 
 /** A running job whose extension has been silent this long is considered dead. */
 const STALE_AFTER_MS = 10 * 60_000;
@@ -156,19 +154,46 @@ export async function authorizeExtension(jobId: string, token: string | undefine
 }
 
 export async function extStart(job: CollectJob, pageName?: string) {
-  if (pageName && job.sourceId) {
+  const source = job.sourceId ? await prisma.source.findUnique({ where: { id: job.sourceId } }) : null;
+  if (pageName && source && source.name === pageSlug(source.url)) {
     // Replace the URL slug placeholder with the Page's real name
-    const source = await prisma.source.findUnique({ where: { id: job.sourceId } });
-    if (source && source.name === pageSlug(source.url)) {
-      await prisma.source.update({ where: { id: source.id }, data: { name: pageName.slice(0, 200) } });
-    }
+    await prisma.source.update({ where: { id: source.id }, data: { name: pageName.slice(0, 200) } });
   }
   const now = new Date();
   await prisma.collectJob.update({
     where: { id: job.id },
     data: { status: 'RUNNING', startedAt: job.startedAt ?? now, lastSeenAt: now, message: 'Reading the Page…' },
   });
-  return { count: job.requested - job.collected, requireArticle: job.requireArticle };
+  return {
+    count: job.requested - job.collected,
+    requireArticle: job.requireArticle,
+    // 'browser': the extension translates with Chrome's built-in translator and sends the result
+    translator: job.translator,
+    sourceLanguage: job.language,
+    targetLanguage: job.targetLanguage,
+    translateCaptions: job.autoTranslate,
+    publish: Boolean(job.wpSiteId),
+    // Where the last photo walk on this Page got to: new photos first, then on from the mark
+    walk: source?.walkHead
+      ? { head: source.walkHead, tail: source.walkTail, tailUrl: source.walkTailUrl, done: source.walkDone }
+      : null,
+  };
+}
+
+/** Moves the Page's photo-walk marks (see Source.walkHead / walkTail / walkDone). */
+export async function extMark(job: CollectJob, input: z.infer<typeof extMarkSchema>) {
+  if (!job.sourceId) return { ok: false };
+  await prisma.source.update({
+    where: { id: job.sourceId },
+    data: {
+      ...(input.head ? { walkHead: input.head } : {}),
+      ...(input.tail ? { walkTail: input.tail, walkTailUrl: input.tailUrl ?? null } : {}),
+      ...(input.done !== undefined ? { walkDone: input.done } : {}),
+      walkAt: new Date(),
+    },
+  });
+  await prisma.collectJob.update({ where: { id: job.id }, data: { lastSeenAt: new Date() } });
+  return { ok: true };
 }
 
 /** Returns the URLs that have not been collected before, in the order given. */
@@ -286,12 +311,16 @@ export async function extFinish(job: CollectJob, error?: string, walk?: z.infer<
   const fresh = await prisma.collectJob.findUniqueOrThrow({ where: { id: job.id } });
   const status = error ? 'FAILED' : 'DONE';
   let message = error ?? `Collected ${fresh.collected} of ${fresh.requested} post(s)`;
-  if (!error && walk && walk.reachedEnd) {
+  if (!error && walk?.upToDate) {
+    message += fresh.collected
+      ? ' - all new photos taken; the older photos were already gone through.'
+      : ' - no new photos since the last run (all older photos were already gone through).';
+  } else if (!error && walk && walk.reachedEnd) {
     const parts = [`${walk.known} already collected`];
     if (walk.noArticle) parts.push(`${walk.noArticle} without an article link`);
     message += ` - went through all ${walk.photos} photo(s) of the Page (${parts.join(', ')}). No more new posts.`;
   } else if (!error && walk) {
-    message += ` - looked at ${walk.photos} photo(s) of the Page (${walk.known} already collected)`;
+    message += ` - looked at ${walk.photos} photo(s) of the Page (${walk.known} already collected)${walk.resumed ? ', went on from where the last run stopped' : ''}`;
   } else if (!error && fresh.collected < fresh.requested) {
     message += ` - the Page did not show more new posts${fresh.skipped ? ` (${fresh.skipped} skipped)` : ''}`;
   }
@@ -310,107 +339,61 @@ async function bump(job: CollectJob, data: { skipped: { increment: number } }, m
   await prisma.collectJob.update({ where: { id: job.id }, data: { ...data, lastSeenAt: new Date(), message } });
 }
 
-// ─── Background translation ──────────────────────────────────
-
-/** Engines that ran out of quota during a run: the rest of that run's captions are left for manual translation. */
-const exhausted = new Map<string, CaptionEngine>();
-
-const RATE_LIMIT_WAIT_MS = 60_000;
-/** Errors of a slow or briefly broken AI service, worth one more try after a pause. */
-const TRANSIENT_CODES = new Set(['AI_TIMEOUT', 'AI_PROVIDER_ERROR']);
-const TRANSIENT_WAIT_MS = 30_000;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// ─── Translation: Chrome's built-in translator, in the extension ─────────
 
 /**
- * Translates captions in the background as soon as each post arrives, several at a time, so the
- * extension never waits on the AI. Uses the translator chosen for the run; when it is not
- * configured the post simply waits for translation.
+ * Marks a collected post as waiting: right after uploading it the extension translates its caption
+ * and article with Chrome's translator (see extArticle / extTranslated), then the article is published.
  */
-function captionEngineReady(engine: CaptionEngine) {
-  return (
-    engine === 'deepl'
-      ? deeplConfigured()
-      : engine === 'ai'
-        ? aiStatus().configured
-        : aiStatus().available.some((p) => p.id === engine && p.configured)
-  );
-}
-
-/**
- * Queues one collected post: its caption translation and its article (read → translate → publish on
- * WordPress) run together once the post's turn comes, TRANSLATE_CONCURRENCY posts at a time (see post-queue), in order.
- */
-function queuePost(job: CollectJob, postId: string, todo: { caption: boolean; article: boolean }) {
-  const engine = job.translator as CaptionEngine;
-  const caption = todo.caption && captionEngineReady(engine);
-  if (!caption && !todo.article) return;
-  // Marked right away, so opening the post does not start a second translation, and the lists show "waiting"
+function queuePost(_job: CollectJob, postId: string, todo: { caption: boolean; article: boolean }) {
+  if (!todo.caption && !todo.article) return;
   void prisma.contentPost
-    .update({ where: { id: postId }, data: { ...(caption ? { captionStatus: 'PENDING' } : {}), ...(todo.article ? { wpStatus: 'QUEUED', wpError: null } : {}) } })
+    .update({ where: { id: postId }, data: { ...(todo.caption ? { captionStatus: 'PENDING' } : {}), ...(todo.article ? { wpStatus: 'QUEUED', wpError: null } : {}) } })
     .catch(() => undefined);
-  void withPostSlot(() =>
-    Promise.allSettled([
-      caption ? translateQueuedCaption(job.id, postId, job.language, job.targetLanguage, engine, job.createdById) : Promise.resolve(),
-      todo.article
-        ? autoPublishPost(postId, job.wpSiteId!, { engine: job.translator, targetLanguage: job.targetLanguage, sourceLanguage: job.language, userId: job.createdById })
-        : Promise.resolve(),
-    ]),
-  ).catch((err) => console.warn('[collector] post queue error:', (err as Error).message));
 }
 
-async function translateQueuedCaption(jobId: string, postId: string, language: string, targetLanguage: string, engine: CaptionEngine, userId: string | null) {
-  {
-    if (exhausted.get(jobId) === engine) {
-      await prisma.contentPost.update({ where: { id: postId }, data: { captionStatus: 'NONE' } }).catch(() => undefined);
-      await noteTranslationIssue(jobId, null, 1);
-      return;
-    }
-    const attempt = () => translateCaption(postId, { sourceLanguage: language, targetLanguage, engine }, userId ?? undefined);
-    try {
-      try {
-        await attempt();
-      } catch (first) {
-        // Many captions at once can hit a per-minute limit: wait for it to clear and try once more
-        // before treating the engine as out of quota for the rest of the run
-        // A slow/stuck AI service (time-out, 5xx): wait a little and try again
-        if (first instanceof HttpError && TRANSIENT_CODES.has(first.code ?? '')) {
-          await sleep(TRANSIENT_WAIT_MS);
-          await attempt();
-          return;
-        }
-        if (!(first instanceof HttpError && first.code === 'AI_QUOTA') || exhausted.get(jobId) === engine) throw first;
-        await sleep(RATE_LIMIT_WAIT_MS);
-        if (exhausted.get(jobId) === engine) throw first;
-        await attempt();
-      }
-    } catch (err) {
-      console.warn(`[collector] auto-translation failed for ${postId}:`, (err as Error).message);
-      if (err instanceof HttpError && err.code === 'AI_QUOTA') {
-        exhausted.set(jobId, engine);
-        await noteTranslationIssue(jobId, (err as Error).message, 1);
-      }
-    }
+function assertJobPost(job: CollectJob, postId: string) {
+  if (!job.postIds.includes(postId)) throw badRequest('This post does not belong to the run');
+}
+
+/** The article of a post collected by this run, as plain text, for the extension to translate. */
+export async function extArticle(job: CollectJob, postId: string) {
+  assertJobPost(job, postId);
+  await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'PENDING', wpError: null } });
+  try {
+    return await prepareArticle(postId);
+  } catch (err) {
+    const message = (err as Error).message.slice(0, 1000);
+    await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'FAILED', wpError: message } });
+    await logHistory({ postId, entityType: 'wordpress', action: 'wordpress_failed', message: `WordPress publishing failed: ${message}`, success: false, userId: job.createdById ?? undefined });
+    return { error: message };
   }
 }
 
-/** Serialises updates of a run's translation note (translations finish in parallel). */
-let noteChain: Promise<unknown> = Promise.resolve();
-
-/** Records on the run that captions were left untranslated because the engine is out of quota. */
-function noteTranslationIssue(jobId: string, reason: string | null, untranslated: number) {
-  const next = noteChain.then(() => writeTranslationIssue(jobId, reason, untranslated));
-  noteChain = next.catch(() => undefined);
-  return next;
+/**
+ * The extension's translations of a post: the caption is saved as a draft translation, the article
+ * is published on the run's WordPress site (TRANSLATE_CONCURRENCY posts at a time, see post-queue).
+ */
+export async function extTranslated(job: CollectJob, input: z.infer<typeof extTranslatedSchema>) {
+  const { postId } = input;
+  assertJobPost(job, postId);
+  await prisma.collectJob.update({ where: { id: job.id }, data: { lastSeenAt: new Date() } });
+  if (input.caption) {
+    await translateCaption(postId, { engine: 'browser', text: input.caption, sourceLanguage: job.language, targetLanguage: job.targetLanguage }, job.createdById ?? undefined).catch((err) =>
+      console.warn(`[collector] saving the browser caption failed for ${postId}:`, (err as Error).message),
+    );
+  } else if (input.captionError) {
+    await prisma.contentPost.updateMany({ where: { id: postId, captionStatus: 'PENDING' }, data: { captionStatus: 'NONE' } });
+  }
+  if (input.articleError) {
+    await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'FAILED', wpError: input.articleError.slice(0, 1000) } });
+  } else if (input.article && job.wpSiteId) {
+    const t = ticket(postId);
+    void withPostSlot(
+      () => autoPublishPost(postId, job.wpSiteId!, { userId: job.createdById, ticket: t, translated: input.article! }),
+      t,
+    ).catch(() => undefined);
+  }
+  return { ok: true };
 }
 
-async function writeTranslationIssue(jobId: string, reason: string | null, untranslated: number) {
-  const job = await prisma.collectJob.findUnique({ where: { id: jobId }, select: { translationIssue: true } });
-  if (!job) return;
-  const prev = job.translationIssue?.match(/^(\d+) caption/);
-  const count = (prev ? Number(prev[1]) : 0) + untranslated;
-  const why = reason ?? job.translationIssue?.replace(/^\d+ caption\(s\) not translated: /, '') ?? 'the translation engine is out of quota';
-  await prisma.collectJob.update({
-    where: { id: jobId },
-    data: { translationIssue: `${count} caption(s) not translated: ${why}` },
-  });
-}

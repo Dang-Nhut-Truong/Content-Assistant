@@ -33,7 +33,6 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.22.0",
     "@prisma/client": "^6.19.3",
     "archiver": "^8.0.0",
     "axios": "^1.22.0",

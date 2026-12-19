@@ -19,7 +19,7 @@ Needs the FCA Collector Chrome extension, installed once (see [extension/README.
 ## 3. Translate the caption
 **Translation Manager → Caption to translate → Open.**
 
-- **Translate** creates version 1 with the configured AI provider; **Regenerate** creates a new version (optionally with instructions such as "shorter" or "keep the hashtags").
+- **Translate** creates version 1 with Chrome's built-in translator; **Translate again** creates a new version. Every version can be edited before approval.
 - Edit the Finnish text on the right, then **Approve**. Only approved captions go into packages.
 - **Reject** keeps a version in history but never uses it. **Write manually** stores your own translation as a new version.
 
@@ -68,8 +68,21 @@ After publishing, click **Mark as completed**. If you change the approved captio
 | Status | Meaning |
 |---|---|
 | Collected | Post saved, caption not translated |
-| Translating caption / Caption to review | AI running / draft waiting for approval |
+| Translating caption / Caption to review | Chrome translating / draft waiting for approval |
 | Video pending / Video ready | No ready video yet / at least one ready video |
 | Article pending / to review / approved | Article track (skipped when a post has no article) |
 | Package ready / Completed | Package built / published manually |
 | Failed | The current step failed — retry it; nothing completed is lost |
+
+
+## Chrome built-in translator
+
+All translation is done by Chrome's own translator (Translator API, Chrome 138+), on this computer: free, no API key, no AI service. It translates closely to the original wording, so read the articles before relying on them.
+
+- **Collection runs** (FCA Collector 1.7.0+): the extension opens a "Chrome translator" tab. After each post is uploaded it gets the article text from the app, translates the caption, title and text in that tab, and sends them back; the app saves the caption translation and publishes the article on WordPress. The first time a language is used Chrome downloads it, and it only does that after a click: the translator tab comes to the front with a button, and the run continues after the click.
+- **Post page**: Retry / Translate & publish and the caption translation run Chrome's translator in the page itself (a click there is enough for the download).
+
+
+## Resuming a Page where the last run stopped
+
+Each source remembers where its photo walk got to: the newest photo already gone through and the furthest one reached. The next run on the same Page first takes the photos added since (from the first photo down to that newest one), then opens the furthest photo directly and goes on from there, instead of stepping through every older photo again. Once a run has been through all photos of the Page, later runs only look at the new ones. **Sources → Start over** (↺) forgets the marks.

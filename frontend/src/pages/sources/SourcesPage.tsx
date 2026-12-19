@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ExternalLink, Newspaper, Pencil, Plus, Rss, Trash2 } from 'lucide-react';
+import { ExternalLink, Newspaper, Pencil, Plus, RotateCcw, Rss, Trash2 } from 'lucide-react';
 import clsx from 'clsx';
 import { Badge, Button, Card, EmptyState, PageHeader, QueryState, SearchInput, useConfirm } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { formatDate } from '@/lib/format';
-import { del, errorMessage, get, patch } from '@/services/api';
+import { del, errorMessage, get, patch, post } from '@/services/api';
 import type { Source } from '@/types';
 import { SourceFormModal } from './SourceFormModal';
 
@@ -44,6 +44,22 @@ export function SourcesPage() {
     try {
       await del(`/sources/${s.id}`);
       toast.success('Source deleted');
+      qc.invalidateQueries({ queryKey: ['sources'] });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  const resetWalk = async (s: Source) => {
+    const ok = await confirm({
+      title: 'Start over next time?',
+      message: 'The next run on this Page starts again from its first photo (photos already collected are still skipped).',
+      confirmLabel: 'Start over',
+    });
+    if (!ok) return;
+    try {
+      await post(`/sources/${s.id}/reset-walk`);
+      toast.success('The next run starts from the first photo');
       qc.invalidateQueries({ queryKey: ['sources'] });
     } catch (err) {
       toast.error(errorMessage(err));
@@ -102,6 +118,11 @@ export function SourcesPage() {
                           <Link to={`/posts?sourceId=${s.id}`} className="inline-flex items-center gap-1 text-slate-700 hover:text-brand-700">
                             <Newspaper className="size-3.5" /> {s.postCount}
                           </Link>
+                          {s.walkHead && (
+                            <p className="mt-0.5 text-xs text-slate-400" title={s.walkAt ? `Last run: ${formatDate(s.walkAt)}` : undefined}>
+                              {s.walkDone ? 'All photos done · next run: new only' : 'Next run: goes on from last spot'}
+                            </p>
+                          )}
                         </td>
                         <td className="table-cell">
                           <button onClick={() => toggle.mutate(s)} title="Toggle active">
@@ -114,6 +135,9 @@ export function SourcesPage() {
                             <Link to={`/posts/new?page=${encodeURIComponent(s.url)}`}>
                               <Button variant="ghost" size="sm" icon={<Plus className="size-3.5" />}>Collect</Button>
                             </Link>
+                            {s.walkHead && (
+                              <Button variant="ghost" size="sm" aria-label="Start over" title="Start over from the first photo next time" icon={<RotateCcw className="size-3.5" />} onClick={() => resetWalk(s)} />
+                            )}
                             <Button variant="ghost" size="sm" aria-label="Edit" icon={<Pencil className="size-3.5" />} onClick={() => { setEditing(s); setFormOpen(true); }} />
                             <Button variant="ghost" size="sm" aria-label="Delete" icon={<Trash2 className="size-3.5 text-red-500" />} onClick={() => remove(s)} />
                           </div>

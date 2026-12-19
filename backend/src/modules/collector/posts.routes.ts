@@ -3,7 +3,7 @@ import { imageUpload } from '../../middleware/upload.js';
 import { body, idParam, query } from '../../middleware/validate.js';
 import { pageResult, paginate } from '../../utils/pagination.js';
 import { availableIntegrations } from './integrations/index.js';
-import { listPostsSchema, postFieldsSchema, previewSchema, reorderImagesSchema, updatePostSchema } from './posts.schema.js';
+import { listPostsSchema, postFieldsSchema, postIdsSchema, previewSchema, reorderImagesSchema, stopPostsSchema, updatePostSchema } from './posts.schema.js';
 import * as service from './posts.service.js';
 
 export const postsRouter = Router();
@@ -24,6 +24,18 @@ postsRouter.get('/', async (req, res) => {
   const q = query(req, listPostsSchema);
   const { items, total } = await service.listPosts({ ...q, ...paginate(q.page, q.pageSize) });
   res.json(pageResult(items, total, q.page, q.pageSize));
+});
+
+/** Deletes the selected posts with their media: { ids } */
+postsRouter.post('/delete', async (req, res) => {
+  const { ids } = body(req, postIdsSchema);
+  res.json(await service.deletePosts(ids, req.user?.id));
+});
+
+/** Stops caption translation / WordPress publishing that is waiting or running: { ids } or { ids: 'all' } */
+postsRouter.post('/stop', async (req, res) => {
+  const { ids } = body(req, stopPostsSchema);
+  res.json(await service.stopPosts(ids, req.user?.id));
 });
 
 postsRouter.get('/:id', async (req, res) => {

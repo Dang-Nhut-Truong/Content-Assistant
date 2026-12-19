@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Clapperboard, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleStop, Clapperboard, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, CopyButton, PageHeader, QueryState, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
 import { HistoryList } from '@/components/layout/HistoryList';
 import { WorkflowSteps } from '@/components/layout/WorkflowSteps';
@@ -13,7 +13,7 @@ import { EditPostModal } from './EditPostModal';
 import { PostCaptionSection } from './PostCaptionSection';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
 import { useTranslators } from '@/hooks/useTranslators';
-import { WP_ENGINE_KEY } from '@/lib/storageKeys';
+import { translateInBrowser } from '@/lib/browserTranslator';
 
 export function PostDetailPage() {
   const { id = '' } = useParams();
@@ -251,17 +251,41 @@ function downloadAll(post: PostDetail) {
 /** The translated article on WordPress: new link, progress, or the error with Retry. */
 function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () => void }) {
   const translators = useTranslators();
-  // Default: the translator of the run that collected the post, else the one chosen here last time
-  const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem(WP_ENGINE_KEY));
-  const runEngine = post.collectSettings?.translator;
-  const valid = (e: string | null | undefined) => Boolean(e && translators.options.some((o) => o.value === e));
-  const engine = (valid(chosen) ? chosen : valid(runEngine) ? runEngine : translators.fallback) as string;
-  const pick = (e: string) => { setChosen(e); localStorage.setItem(WP_ENGINE_KEY, e); };
+  const [progress, setProgress] = useState<string | null>(null);
   const retry = useMutation({
-    mutationFn: () => apiPost(`/wordpress/posts/${post.id}/publish`, { engine }),
+    mutationFn: async () => {
+      // Chrome's translator: read the article, translate it here in the page, then publish the result
+      try {
+        setProgress('Reading the article…');
+        const article = await get<{ title: string; content: string; sourceUrl: string }>(`/wordpress/posts/${post.id}/article`);
+        setProgress('Translating in Chrome…');
+        const [title, content] = await translateInBrowser([article.title, article.content], {
+          source: post.collectSettings?.language ?? post.originalLanguage,
+          target: post.collectSettings?.targetLanguage ?? 'fi',
+          sample: article.content,
+          onStatus: setProgress,
+        });
+        setProgress('Publishing…');
+        return await apiPost(`/wordpress/posts/${post.id}/publish`, {
+          translated: { title: title || content.split('\n')[0].slice(0, 200), content, sourceUrl: article.sourceUrl },
+        });
+      } finally {
+        setProgress(null);
+      }
+    },
     onSuccess: () => { toast.success('Publishing started'); onChange(); },
     onError: (err) => toast.error(errorMessage(err)),
   });
+  const stop = useMutation({
+    mutationFn: () => apiPost('/posts/stop', { ids: [post.id] }),
+    onSuccess: () => { toast.success('Stopped'); onChange(); },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const stopButton = (
+    <Button size="sm" variant="secondary" icon={<CircleStop className="size-3.5" />} loading={stop.isPending} onClick={() => stop.mutate()}>
+      Stop
+    </Button>
+  );
   return (
     <Card>
       <CardHeader
@@ -277,9 +301,11 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
             <a href={post.wpLink} target="_blank" rel="noopener noreferrer"><Button size="sm" icon={<ExternalLink className="size-3.5" />}>Open</Button></a>
           </div>
         ) : post.wpStatus === 'QUEUED' ? (
-          <p className="flex items-center gap-2 text-slate-600"><Clock className="size-4" /> Waiting for its turn: posts of a run are processed 2 at a time.</p>
+          <div className="flex flex-wrap items-center gap-3"><p className="flex flex-1 items-center gap-2 text-slate-600"><Clock className="size-4" /> Waiting for its turn: posts of a run are processed 2 at a time.</p>{stopButton}</div>
         ) : post.wpStatus === 'PENDING' ? (
-          <p className="flex items-center gap-2 text-brand-700"><Loader2 className="size-4 animate-spin" /> Reading the article, translating and publishing… this takes about a minute.</p>
+          <div className="flex flex-wrap items-center gap-3"><p className="flex flex-1 items-center gap-2 text-brand-700"><Loader2 className="size-4 animate-spin" /> Reading the article, translating and publishing… this takes about a minute.</p>{stopButton}</div>
+        ) : post.wpStatus === 'FAILED' && post.wpError?.startsWith('Stopped by you') ? (
+          <p className="flex items-center gap-2 text-slate-600"><CircleStop className="size-4" /> Stopped. Nothing was published; Retry starts it again.</p>
         ) : post.wpStatus === 'FAILED' ? (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700">
             <AlertTriangle className="size-4 shrink-0" />
@@ -290,13 +316,10 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
         )}
         {post.wpStatus !== 'PUBLISHED' && post.wpStatus !== 'PENDING' && post.wpStatus !== 'QUEUED' && (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-slate-600">Translate with</span>
-            <select className="field h-8 w-auto py-0 text-sm" value={engine} onChange={(e) => pick(e.target.value)} aria-label="Translate the article with">
-              {translators.options.map((o) => <option key={o.value} value={o.value} disabled={!o.available}>{o.label}{o.available ? '' : ' - not set up'}</option>)}
-            </select>
-            <Button size="sm" icon={post.wpStatus === 'FAILED' ? <RefreshCw className="size-3.5" /> : <Send className="size-3.5" />} loading={retry.isPending} disabled={!translators.isAvailable(engine)} onClick={() => retry.mutate()}>
+            <Button size="sm" icon={post.wpStatus === 'FAILED' ? <RefreshCw className="size-3.5" /> : <Send className="size-3.5" />} loading={retry.isPending} disabled={!translators.available} title={translators.available ? 'Translate with Chrome\'s translator and publish' : 'Needs Chrome 138 or newer'} onClick={() => retry.mutate()}>
               {post.wpStatus === 'FAILED' ? 'Retry' : 'Translate & publish'}
             </Button>
+            {progress && <span className="flex items-center gap-1.5 text-slate-500"><Loader2 className="size-3.5 animate-spin" /> {progress}</span>}
           </div>
         )}
       </CardBody>

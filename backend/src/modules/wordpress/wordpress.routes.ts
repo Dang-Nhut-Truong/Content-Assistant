@@ -17,6 +17,9 @@ wordpressRouter.post('/sites/:id/test', async (req, res) => res.json(await servi
 wordpressRouter.get('/sites/:id/categories', async (req, res) => res.json(await service.listCategories(idParam(req))));
 
 // Publish (again) a collected post's article: same steps as the automatic run, in the background
+/** The post's news article as plain text, for translating it in the browser. */
+wordpressRouter.get('/posts/:id/article', async (req, res) => res.json(await service.prepareArticle(idParam(req))));
+
 wordpressRouter.post('/posts/:id/publish', async (req, res) => res.status(202).json(await service.retryPublish(idParam(req), body(req, retryPublishSchema), req.user?.id)));
 
 wordpressRouter.get('/publications', async (req, res) => {

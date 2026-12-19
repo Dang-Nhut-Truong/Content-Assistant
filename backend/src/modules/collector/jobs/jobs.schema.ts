@@ -4,11 +4,11 @@ import { captionEngineSchema } from '../../translation/translation.schema.js';
 
 export const createJobSchema = z.object({
   pageUrl: z.string().trim().url('Must be a valid URL').refine(isFacebookUrl, 'Must be a Facebook Page URL'),
-  count: z.coerce.number().int().min(1).max(50),
+  count: z.coerce.number().int().min(1).max(500),
   autoTranslate: z.boolean().default(true),
   language: z.string().trim().min(2).max(10).default('auto'),
   targetLanguage: z.string().trim().min(2).max(10).default('fi'),
-  translator: captionEngineSchema.default('ai'),
+  translator: captionEngineSchema.default('browser'),
   requireArticle: z.boolean().default(true),
   /** Publish each article (translated) on this WordPress site; null = do not publish. */
   wpSiteId: z.string().optional().nullable(),
@@ -52,6 +52,35 @@ export const extFinishSchema = z.object({
       known: z.number().int().min(0),
       noArticle: z.number().int().min(0),
       reachedEnd: z.boolean(),
+      /** Went on from the mark of the last run instead of starting over. */
+      resumed: z.boolean().optional(),
+      /** No old photos left to look at: only the new ones were needed. */
+      upToDate: z.boolean().optional(),
     })
     .optional(),
+});
+
+export const extArticleSchema = z.object({ postId: z.string().min(1) });
+
+/** Translations made in the browser by the extension (engine 'browser'). */
+export const extTranslatedSchema = z.object({
+  postId: z.string().min(1),
+  caption: z.string().trim().min(1).max(60_000).optional(),
+  captionError: z.string().trim().max(1000).optional(),
+  article: z
+    .object({
+      title: z.string().trim().min(1).max(1000),
+      content: z.string().trim().min(1).max(500_000),
+      sourceUrl: z.string().trim().url().max(2000),
+    })
+    .optional(),
+  articleError: z.string().trim().max(1000).optional(),
+});
+
+const photoKey = z.string().trim().url().max(300);
+export const extMarkSchema = z.object({
+  head: photoKey.optional(),
+  tail: photoKey.optional(),
+  tailUrl: z.string().trim().url().max(2000).optional(),
+  done: z.boolean().optional(),
 });

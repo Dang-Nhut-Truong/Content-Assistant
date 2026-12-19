@@ -2,7 +2,7 @@ import { Router, type Request } from 'express';
 import { deleteStoredFile } from '../../../lib/storage.js';
 import { imageUpload } from '../../../middleware/upload.js';
 import { body, idParam } from '../../../middleware/validate.js';
-import { createJobSchema, extFilterSchema, extFinishSchema, extCheckSchema, extPostSchema, extSkipSchema, extStartSchema } from './jobs.schema.js';
+import { createJobSchema, extArticleSchema, extFilterSchema, extFinishSchema, extCheckSchema, extPostSchema, extSkipSchema, extMarkSchema, extStartSchema, extTranslatedSchema } from './jobs.schema.js';
 import * as service from './jobs.service.js';
 
 /** App side: requires the normal session. Mounted at /api/collector/jobs. */
@@ -67,6 +67,21 @@ extensionRouter.post('/:id/check', async (req, res) => {
 extensionRouter.post('/:id/skip', async (req, res) => {
   const job = await service.authorizeExtension(idParam(req), token(req));
   res.json(await service.extSkip(job, body(req, extSkipSchema).reason));
+});
+
+extensionRouter.post('/:id/article', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extArticle(job, body(req, extArticleSchema).postId));
+});
+
+extensionRouter.post('/:id/translated', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extTranslated(job, body(req, extTranslatedSchema)));
+});
+
+extensionRouter.post('/:id/mark', async (req, res) => {
+  const job = await service.authorizeExtension(idParam(req), token(req));
+  res.json(await service.extMark(job, body(req, extMarkSchema)));
 });
 
 extensionRouter.post('/:id/finish', async (req, res) => {

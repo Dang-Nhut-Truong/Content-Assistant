@@ -20,9 +20,12 @@ Base URL: `/api`. All endpoints except `POST /auth/login` and `GET /health` requ
 | GET | `/posts?search&status&sourceId&from&to` | `status` may be comma-separated |
 | POST | `/posts` | multipart: `originalCaption`, `originalLanguage`, `sourceId?`, `postUrl?`, `articleUrl?`, `collectedAt?`, `notes?`, `images[]` |
 | GET / PATCH / DELETE | `/posts/:id` | detail includes images, videos, translations, article, package, history |
+| POST | `/posts/delete` | `{ ids: [] }` — delete several posts with their media (running work is stopped first) → `{ deleted }` |
+| POST | `/posts/stop` | `{ ids: [] }` or `{ ids: "all" }` — stop caption translation / WordPress publishing that is waiting or running; a stopped article is never published (`wpStatus` FAILED, `wpError` "Stopped by you…") → `{ stopped }` |
 | POST | `/posts/:id/images` | multipart `images[]` |
 | PUT | `/posts/:id/images/order` | `{ imageIds: [] }` |
 | DELETE | `/posts/:id/images/:imageId` | |
+| POST | `/sources/:id/reset-walk` | forget where the photo walk of this Page got to (next run starts from the first photo) |
 | GET | `/collector/integrations` | available collector integrations |
 | POST | `/collector/preview` | `{ url }` → normalised URL, kind, duplicate, matched source, optional embed |
 | GET | `/collector/jobs` | last 10 automatic collection runs |
@@ -47,7 +50,7 @@ Authenticated by the run's one-off token in `X-Collect-Token` (no session cookie
 |---|---|---|
 | GET | `/translations/queue?filter&search` | filter: `all, caption_pending, caption_review, article_pending, article_review, failed, approved` |
 | GET | `/translations?postId&kind` | history |
-| POST | `/translations/caption/:postId` | `{ instructions?, sourceLanguage? }` — AI translation (503 if no provider) |
+| POST | `/translations/caption/:postId` | `{ text, sourceLanguage?, targetLanguage? }` — saves a caption translated by Chrome's translator in the page as a new version |
 | POST | `/translations/caption/:postId/manual` | `{ text }` |
 | POST | `/translations/article/:postId` | `{ mode: translate\|rewrite\|summarize, instructions? }` |
 | PATCH | `/translations/:id` | `{ editedText?, editedTitle?, seoTitle?, metaDescription?, slug? }` |
@@ -89,7 +92,8 @@ The password is stored encrypted (AES-256-GCM, key derived from `JWT_SECRET`) an
 | PATCH / DELETE | `/wordpress/sites/:id` | empty `password` keeps the saved one |
 | POST | `/wordpress/sites/:id/test` | log in again |
 | GET | `/wordpress/sites/:id/categories` | |
-| POST | `/wordpress/posts/:id/publish` | `{ siteId?, engine?, targetLanguage? }` — read the post's article, translate, publish (background; see `wpStatus` / `wpLink` / `wpError` on the post) |
+| GET | `/wordpress/posts/:id/article` | the post's news article as plain text `{ title, content, sourceUrl }`, for translating it in the browser |
+| POST | `/wordpress/posts/:id/publish` | `{ siteId?, engine?, targetLanguage?, translated? }` (with `engine: "browser"`, `translated: { title, content, sourceUrl }` is the page's own translation and is published as is) — read the post's article, translate, publish (background; see `wpStatus` / `wpLink` / `wpError` on the post) |
 | GET | `/wordpress/publications?postId` | published posts |
 
 Content is plain text: blank line = paragraph, `## ` subheading, `• ` list item, `> ` quote (converted to HTML on publish).
@@ -106,7 +110,7 @@ Content is plain text: blank line = paragraph, `## ` subheading, `• ` list ite
 | GET | `/packages/:id/export` | ZIP download |
 
 ## Other
-| GET `/dashboard` | GET `/workflow/history?postId&entityType&success` | GET `/settings` | POST `/settings/ai/test` (admin) |
+| GET `/dashboard` | GET `/workflow/history?postId&entityType&success` | GET `/settings` |
 |---|---|---|---|
 
 Media files are served at `/media/<storagePath>` (authenticated).

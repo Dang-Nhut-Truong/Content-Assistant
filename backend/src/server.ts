@@ -3,8 +3,6 @@ import { backfillFingerprints } from './modules/collector/duplicates.js';
 import { prisma } from './lib/prisma.js';
 import { ensureStorageDirs } from './lib/storage.js';
 import { createApp } from './app.js';
-import { aiStatus } from './modules/ai/ai.service.js';
-import { deeplConfigured } from './modules/translation/deepl.service.js';
 
 async function main() {
   await ensureStorageDirs();
@@ -22,10 +20,8 @@ async function main() {
 
   const app = createApp();
   const server = app.listen(env.PORT, () => {
-    const ai = aiStatus();
     console.log(`✅ API listening on http://localhost:${env.PORT}`);
-    console.log(`   AI provider: ${ai.providerLabel} (${ai.model}) - ${ai.configured ? 'configured' : `NOT configured: set ${ai.credentialEnv}`}`);
-    console.log(`   DeepL backup: ${deeplConfigured() ? 'configured' : 'not set (DEEPL_API_KEY)'}`);
+    console.log('   Translator: Chrome built-in translator (runs in the browser)');
     // Fingerprints for duplicate detection, for posts stored before it existed (runs in the background)
     backfillFingerprints()
       .then((r) => r.posts + r.images && console.log(`   Duplicate check: fingerprinted ${r.posts} caption(s), ${r.images} image(s)`))

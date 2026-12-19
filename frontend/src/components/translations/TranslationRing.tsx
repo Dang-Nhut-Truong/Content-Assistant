@@ -13,7 +13,7 @@ export function TranslationRing({ since, chars, engine, size = 36 }: { since: st
     return () => clearInterval(id);
   }, []);
 
-  const est = estimateMs(engine ?? localStorage.getItem('fca.captionEngine') ?? 'ai', chars);
+  const est = estimateMs(engine ?? 'browser', chars);
   const elapsed = Math.max(0, now - new Date(since).getTime());
   const pct = elapsed <= est ? (elapsed / est) * 85 : 85 + 10 * (1 - Math.exp(-(elapsed - est) / est));
   const stroke = 4;

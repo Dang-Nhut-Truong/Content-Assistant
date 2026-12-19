@@ -401,5 +401,11 @@
     return { moved: !!moved, url: location.href, clicked: !!btn };
   }
 
-  window.__fcaCollector = { scanStep, scanPhotos, extract, extractPhoto, photo, firstPhoto, nextPhoto, pageName: () => pageName() };
+  /** After opening a photo address directly: is the viewer (big image + next arrow) there? */
+  async function isViewer() {
+    const ok = await waitFor(() => mediaSrc() && (nextButton() || photoPanel()), 12000);
+    return { ok: !!ok, url: location.href };
+  }
+
+  window.__fcaCollector = { scanStep, scanPhotos, extract, extractPhoto, photo, firstPhoto, nextPhoto, isViewer, pageName: () => pageName() };
 })();

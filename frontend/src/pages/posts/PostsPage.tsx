@@ -1,13 +1,15 @@
+import { useState } from 'react';
 import { Link } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import { Image as ImageIcon, Newspaper, Plus, Video } from 'lucide-react';
-import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, WorkflowBadge } from '@/components/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { CircleStop, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
+import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { TranslationRing } from '@/components/translations/TranslationRing';
 import { WpStatusBadge } from '@/components/wordpress/WpStatusBadge';
 import { formatDate, truncate } from '@/lib/format';
 import { WORKFLOW_META, WORKFLOW_STATUSES } from '@/lib/status';
-import { get } from '@/services/api';
+import { errorMessage, get, post } from '@/services/api';
 import type { Paged, PostListItem, Source } from '@/types';
 
 export function PostsPage() {
@@ -30,12 +32,68 @@ export function PostsPage() {
   });
   const filtered = Boolean(f.search || f.status || f.sourceId || f.from || f.to);
 
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const items = query.data?.items ?? [];
+  const isRunning = (p: PostListItem) => p.captionStatus === 'PENDING' || p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED';
+  const anyRunning = items.some(isRunning);
+  const pageIds = items.map((p) => p.id);
+  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const toggle = (id: string) => setSelected((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const toggleAll = () => setSelected((prev) => { const next = new Set(prev); pageIds.forEach((id) => (allOnPage ? next.delete(id) : next.add(id))); return next; });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['posts'] });
+
+  const stop = async (ids: string[] | 'all') => {
+    setBusy(true);
+    try {
+      const r = await post<{ stopped: number }>('/posts/stop', { ids });
+      toast.success(r.stopped ? `Stopped ${r.stopped} post(s)` : 'Nothing was running');
+      refresh();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (ids: string[]) => {
+    const ok = await confirm({
+      title: ids.length === 1 ? 'Delete this post?' : `Delete ${ids.length} posts?`,
+      message: 'The posts, their images, translations and articles are permanently deleted from this app (articles already published on WordPress stay there). Running translation or publishing is stopped first.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const r = await post<{ deleted: number }>('/posts/delete', { ids });
+      toast.success(`Deleted ${r.deleted} post(s)`);
+      setSelected((prev) => { const next = new Set(prev); ids.forEach((id) => next.delete(id)); return next; });
+      refresh();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
         title="Collected posts"
         description="Every Facebook post you have collected, with its workflow status"
-        actions={<Link to="/posts/new"><Button icon={<Plus className="size-4" />}>Collect post</Button></Link>}
+        actions={
+          <div className="flex gap-2">
+            {anyRunning && (
+              <Button variant="secondary" icon={<CircleStop className="size-4" />} loading={busy} onClick={() => stop('all')}>
+                Stop all translating &amp; publishing
+              </Button>
+            )}
+            <Link to="/posts/new"><Button icon={<Plus className="size-4" />}>Collect post</Button></Link>
+          </div>
+        }
       />
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
@@ -63,6 +121,18 @@ export function PostsPage() {
             </Button>
           )}
         </div>
+        {selected.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-brand-50/60 px-4 py-2 text-sm">
+            <span className="font-medium text-slate-700">{selected.size} selected</span>
+            <Button size="sm" variant="secondary" icon={<CircleStop className="size-3.5" />} disabled={busy} onClick={() => stop([...selected])}>
+              Stop translating &amp; publishing
+            </Button>
+            <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => remove([...selected])}>
+              Delete
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear selection</Button>
+          </div>
+        )}
         <QueryState query={query}>
           {(data) =>
             data.items.length === 0 ? (
@@ -78,17 +148,24 @@ export function PostsPage() {
                   <table className="w-full">
                     <thead>
                       <tr>
+                        <th className="table-head w-10">
+                          <input type="checkbox" className="size-4 accent-brand-600" checked={allOnPage} onChange={toggleAll} aria-label="Select all posts on this page" />
+                        </th>
                         <th className="table-head">Post</th>
                         <th className="table-head">Source</th>
                         <th className="table-head">Caption</th>
                         <th className="table-head">WordPress</th>
                         <th className="table-head">Status</th>
                         <th className="table-head">Collected</th>
+                        <th className="table-head"><span className="sr-only">Actions</span></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {data.items.map((p) => (
-                        <tr key={p.id} className="hover:bg-slate-50">
+                        <tr key={p.id} className={selected.has(p.id) ? 'bg-brand-50/40' : 'hover:bg-slate-50'}>
+                          <td className="table-cell w-10">
+                            <input type="checkbox" className="size-4 accent-brand-600" checked={selected.has(p.id)} onChange={() => toggle(p.id)} aria-label="Select post" />
+                          </td>
                           <td className="table-cell">
                             <Link to={`/posts/${p.id}`} className="flex items-center gap-3">
                               <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-slate-100">
@@ -117,6 +194,16 @@ export function PostsPage() {
                             {p.lastError && <p className="mt-1 max-w-[200px] truncate text-xs text-red-500" title={p.lastError}>{p.lastError}</p>}
                           </td>
                           <td className="table-cell whitespace-nowrap text-slate-500">{formatDate(p.collectedAt, false)}</td>
+                          <td className="table-cell">
+                            <div className="flex justify-end gap-1">
+                              {isRunning(p) && (
+                                <Button size="sm" variant="ghost" icon={<CircleStop className="size-3.5" />} disabled={busy} onClick={() => stop([p.id])} title="Stop translating and publishing this post">
+                                  Stop
+                                </Button>
+                              )}
+                              <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5 text-red-500" />} disabled={busy} onClick={() => remove([p.id])} aria-label="Delete post" title="Delete post" />
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>

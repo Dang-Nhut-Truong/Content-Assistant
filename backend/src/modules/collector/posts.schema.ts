@@ -34,3 +34,6 @@ export const listPostsSchema = z.object({
 export const previewSchema = z.object({ url: z.string().trim().url() });
 
 export const reorderImagesSchema = z.object({ imageIds: z.array(z.string()).min(1) });
+
+export const postIdsSchema = z.object({ ids: z.array(z.string().min(1)).min(1).max(500) });
+export const stopPostsSchema = z.object({ ids: z.union([z.array(z.string().min(1)).min(1).max(500), z.literal('all')]) });

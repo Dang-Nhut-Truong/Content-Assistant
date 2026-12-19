@@ -10,10 +10,10 @@ import { useTranslators, type CaptionEngine } from '@/hooks/useTranslators';
 import { TARGET_LANGUAGES, languageName, targetLanguageName } from '@/lib/format';
 import { toastTranslationError } from '@/lib/translationToasts';
 import { post as apiPost } from '@/services/api';
+import { translateInBrowser } from '@/lib/browserTranslator';
 import type { PostDetail, Translation } from '@/types';
 
 const LANG_KEY = 'fca.captionLanguage';
-const ENGINE_KEY = 'fca.captionEngine';
 
 /** "fi-FI" and "fi" are the same language for matching versions. */
 const sameLanguage = (a: string, b: string) => a.split('-')[0].toLowerCase() === b.split('-')[0].toLowerCase();
@@ -27,15 +27,8 @@ export function PostCaptionSection({ post }: { post: PostDetail }) {
   const qc = useQueryClient();
   const translators = useTranslators();
   const [language, setLanguage] = useState(() => post.collectSettings?.targetLanguage ?? localStorage.getItem(LANG_KEY) ?? 'fi');
-  const [engine, setEngine] = useState<CaptionEngine | null>(null);
+  const engine: CaptionEngine = translators.engine;
   const attempted = useRef(new Set<string>());
-
-  // Pick the translator once the list of configured engines is known
-  useEffect(() => {
-    if (engine || !translators.loaded) return;
-    const candidates = [post.collectSettings?.translator, localStorage.getItem(ENGINE_KEY)].filter(Boolean) as CaptionEngine[];
-    setEngine(candidates.find((e) => translators.isAvailable(e)) ?? translators.fallback);
-  }, [engine, translators, post.collectSettings?.translator]);
 
   const captions = post.translations.filter((t) => t.kind === 'CAPTION' && sameLanguage(t.targetLanguage, language));
   // Newest usable version (versions come newest first), so 'Translate again' shows its result
@@ -44,8 +37,11 @@ export function PostCaptionSection({ post }: { post: PostDetail }) {
   const text = current ? (current.editedText ?? current.translatedText ?? '') : '';
 
   const translate = useMutation({
-    mutationFn: (vars: { language: string; engine: CaptionEngine }) =>
-      apiPost<Translation>(`/translations/caption/${post.id}`, { engine: vars.engine, targetLanguage: vars.language }),
+    mutationFn: async (vars: { language: string; engine: CaptionEngine }) => {
+      // Chrome's translator runs here in the page; the server only saves its result
+      const [text] = await translateInBrowser([post.originalCaption], { source: post.collectSettings?.language ?? post.originalLanguage, target: vars.language });
+      return apiPost<Translation>(`/translations/caption/${post.id}`, { engine: vars.engine, targetLanguage: vars.language, text });
+    },
     onSuccess: (t, vars) => {
       recordSpeed(vars.engine, post.originalCaption.length, t.durationMs);
       if (t.warning) toast.warning('Check this translation', { description: t.warning, duration: 15000 });
@@ -57,24 +53,22 @@ export function PostCaptionSection({ post }: { post: PostDetail }) {
     },
   });
 
-  const run = (lang = language, eng = engine) => {
-    if (!eng) return;
+  const run = (lang = language) => {
     localStorage.setItem(LANG_KEY, lang);
-    localStorage.setItem(ENGINE_KEY, eng);
-    translate.mutate({ language: lang, engine: eng });
+    translate.mutate({ language: lang, engine });
   };
 
   // Automatic translation: only when this language has never been tried for the post
   const busy = translate.isPending || post.captionStatus === 'PENDING';
   useEffect(() => {
-    if (!engine || !translators.isAvailable(engine) || busy || captions.length || !post.originalCaption.trim()) return;
+    if (!translators.available || busy || captions.length || !post.originalCaption.trim()) return;
     if (attempted.current.has(language)) return;
     attempted.current.add(language);
-    run(language, engine);
+    run(language);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, language, captions.length, busy]);
+  }, [language, captions.length, busy]);
 
-  const engineReady = engine ? translators.isAvailable(engine) : false;
+  const engineReady = translators.available;
 
   return (
     <Card>
@@ -86,23 +80,15 @@ export function PostCaptionSection({ post }: { post: PostDetail }) {
             {current && <StatusBadge status={current.status} />}
           </span>
         }
-        description={current ? `Translated with ${current.provider}/${current.model} · version ${current.version}` : `Original in ${languageName(post.originalLanguage)}`}
+        description={current ? `Translated with ${current.provider === 'chrome' ? 'Chrome\'s translator' : `${current.provider}/${current.model}`} · version ${current.version}` : `Original in ${languageName(post.originalLanguage)}`}
         actions={text && <CopyButton text={text} />}
       />
       <CardBody className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
           <div>
             <label className="label" htmlFor="cap-lang">Translate to</label>
             <select id="cap-lang" className="field" value={language} onChange={(e) => { setLanguage(e.target.value); localStorage.setItem(LANG_KEY, e.target.value); }}>
               {TARGET_LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="cap-engine">Translate with</label>
-            <select id="cap-engine" className="field" value={engine ?? ''} onChange={(e) => { setEngine(e.target.value as CaptionEngine); localStorage.setItem(ENGINE_KEY, e.target.value); }}>
-              {translators.options.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}{o.available ? '' : ' - not set up'}</option>
-              ))}
             </select>
           </div>
           <Button icon={current ? <RefreshCw className="size-4" /> : <Languages className="size-4" />} disabled={busy || !engineReady || !post.originalCaption.trim()} onClick={() => run()}>
@@ -114,21 +100,21 @@ export function PostCaptionSection({ post }: { post: PostDetail }) {
 
         {busy && (
           <TranslationProgress
-            key={`${language}-${engine}-${translate.submittedAt}`}
-            engine={engine ?? 'ai'}
+            key={`${language}-${translate.submittedAt}`}
+            engine={engine}
             chars={post.originalCaption.length}
-            label={`Translating to ${targetLanguageName(language)} with ${engine ? translators.labelOf(engine) : 'AI'}`}
+            label={`Translating to ${targetLanguageName(language)} with ${translators.label}`}
           />
         )}
         {busy && !text ? null : text ? (
           <ExpandableText key={current?.id} text={text} lines={6} className="rounded-lg bg-slate-50 p-4 text-[15px] leading-relaxed text-slate-800" />
         ) : lastFailed ? (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            Translation failed: {lastFailed.error ?? 'unknown error'} Pick another engine and click Translate.
+            Translation failed: {lastFailed.error ?? 'unknown error'} Click Translate to try again.
           </p>
         ) : !engineReady ? (
           <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            The selected translator is not set up. Choose another one or set it up in Settings.
+            This browser has no built-in translator: open the app in Chrome 138 or newer, or write the caption yourself.
           </p>
         ) : null}
 

@@ -1,26 +1,26 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bot, CheckCircle2, Database, KeyRound, Languages, Lock, Plug, XCircle } from 'lucide-react';
+import { CheckCircle2, Database, Languages, Lock, Plug, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, Field, PageHeader, QueryState } from '@/components/ui';
-import { useAuth } from '@/hooks/useAuth';
 import { useSettings } from '@/hooks/useSettings';
+import { browserTranslatorSupported, translateInBrowser } from '@/lib/browserTranslator';
 import { errorMessage, post } from '@/services/api';
 
 export function SettingsPage() {
   const query = useSettings();
-  const { user } = useAuth();
+  const supported = browserTranslatorSupported();
+  const [progress, setProgress] = useState<string | null>(null);
+  // A click here also lets Chrome download its translator the first time
   const test = useMutation({
-    mutationFn: () => post<{ provider: string; model: string; sample: string; durationMs: number }>('/settings/ai/test'),
-    onSuccess: (r) => toast.success(`Connection OK (${r.provider}/${r.model}, ${(r.durationMs / 1000).toFixed(1)}s): “${r.sample}”`, { duration: 8000 }),
-    onError: (err) => toast.error(errorMessage(err, 'Connection test failed')),
-  });
-
-  const deeplTest = useMutation({
-    mutationFn: () => post<{ sample: string; model: string; durationMs: number; characterCount: number; characterLimit: number }>('/settings/deepl/test'),
-    onSuccess: (r) =>
-      toast.success(`DeepL OK: “${r.sample}” · used ${r.characterCount.toLocaleString()} of ${r.characterLimit.toLocaleString()} characters this month`, { duration: 9000 }),
-    onError: (err) => toast.error(errorMessage(err, 'DeepL test failed')),
+    mutationFn: async () => {
+      const started = performance.now();
+      const [text] = await translateInBrowser(['Buenos días, amigos. Hoy les contamos una historia increíble.'], { source: 'es', target: 'fi', onStatus: setProgress });
+      return { text, ms: performance.now() - started };
+    },
+    onSuccess: (r) => toast.success(`Chrome translator OK (${(r.ms / 1000).toFixed(1)} s): “${r.text}”`, { duration: 8000 }),
+    onError: (err) => toast.error(errorMessage(err, 'The Chrome translator did not work')),
+    onSettled: () => setProgress(null),
   });
 
   return (
@@ -31,78 +31,26 @@ export function SettingsPage() {
           <div className="grid gap-6 lg:grid-cols-2">
             <Card className="lg:col-span-2">
               <CardHeader
-                title="AI translation provider"
-                icon={<Bot className="size-4" />}
-                description="Every provider with a key can be picked in “Translate with”. AI_PROVIDER is the default."
-                actions={
-                  user?.role === 'ADMIN' && (
-                    <Button variant="secondary" loading={test.isPending} disabled={!s.ai.configured} onClick={() => test.mutate()}>Test connection</Button>
-                  )
-                }
-              />
-              <CardBody className="space-y-5">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-sm text-slate-500">Active:</span>
-                  <Badge tone="blue">{s.ai.providerLabel}</Badge>
-                  <Badge>{s.ai.model}</Badge>
-                  {s.ai.configured ? <Badge tone="green"><CheckCircle2 className="size-3" /> Configured</Badge> : <Badge tone="red"><XCircle className="size-3" /> Not configured</Badge>}
-                </div>
-                <div className="grid gap-3 md:grid-cols-3">
-                  {s.ai.available.map((p) => (
-                    <div key={p.id} className="rounded-lg border border-slate-200 p-3 text-sm">
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium text-slate-800">{p.label}</span>
-                        {p.configured ? <CheckCircle2 className="size-4 text-emerald-500" /> : <XCircle className="size-4 text-slate-300" />}
-                      </div>
-                      <p className="mt-1 text-xs text-slate-500">AI_PROVIDER={p.id} · key: <code>{p.credentialEnv}</code></p>
-                      <p className="text-xs text-slate-500">Model: {p.model ?? p.defaultModel}</p>
-                    </div>
-                  ))}
-                </div>
-                {!s.ai.configured && (
-                  <div className="rounded-lg bg-slate-900 p-4 text-sm text-slate-200">
-                    <p className="mb-2 flex items-center gap-2 font-medium text-white"><KeyRound className="size-4" /> Setup</p>
-                    <ol className="list-decimal space-y-1 pl-5 text-slate-300">
-                      <li>Open <code className="text-amber-300">backend/.env</code></li>
-                      <li>Set <code className="text-amber-300">AI_PROVIDER</code> (anthropic, openai or gemini) and the matching API key, e.g. <code className="text-amber-300">{s.ai.credentialEnv}=…</code></li>
-                      <li>Optionally set <code className="text-amber-300">AI_MODEL</code> to override the default model</li>
-                      <li>Restart the backend (<code className="text-amber-300">npm run dev</code>)</li>
-                    </ol>
-                    <p className="mt-3 text-xs text-slate-400">Until then, translations can be written manually — the app never shows a fake AI translation.</p>
-                  </div>
-                )}
-              </CardBody>
-            </Card>
-
-            <Card className="lg:col-span-2">
-              <CardHeader
-                title="DeepL (caption translator)"
+                title="Translator"
                 icon={<Languages className="size-4" />}
-                description="A second caption translator you can pick in “Translate with”, e.g. when the AI provider is out of quota. Free plan: 500,000 characters per month. Articles always need the AI provider."
-                actions={
-                  user?.role === 'ADMIN' && (
-                    <Button variant="secondary" loading={deeplTest.isPending} disabled={!s.deepl.configured} onClick={() => deeplTest.mutate()}>Test DeepL</Button>
-                  )
-                }
+                description="Captions and articles are translated by Chrome's built-in translator, on this computer: free, no API key, no AI service."
+                actions={<Button variant="secondary" loading={test.isPending} disabled={!supported} onClick={() => test.mutate()}>Test translator</Button>}
               />
               <CardBody className="space-y-3 text-sm">
                 <div className="flex flex-wrap items-center gap-3">
-                  {s.deepl.configured ? (
-                    <>
-                      <Badge tone="green"><CheckCircle2 className="size-3" /> Configured</Badge>
-                      <Badge>{s.deepl.plan === 'free' ? 'DeepL API Free' : 'DeepL API Pro'}</Badge>
-                    </>
+                  <Badge tone="blue">{s.translator.label}</Badge>
+                  {supported ? (
+                    <Badge tone="green"><CheckCircle2 className="size-3" /> Available in this browser</Badge>
                   ) : (
-                    <Badge><XCircle className="size-3" /> Not configured</Badge>
+                    <Badge tone="red"><XCircle className="size-3" /> Not available: update Chrome to version 138 or newer</Badge>
                   )}
+                  {progress && <span className="text-slate-500">{progress}</span>}
                 </div>
-                {!s.deepl.configured && (
-                  <ol className="list-decimal space-y-1 pl-5 text-slate-600">
-                    <li>Create a free account at <a className="text-brand-600 hover:underline" href="https://www.deepl.com/pro-api" target="_blank" rel="noopener noreferrer">deepl.com/pro-api</a> (DeepL API Free: 500,000 characters per month)</li>
-                    <li>Copy the key from <b>Account → API Keys</b> (free keys end with <code>:fx</code>)</li>
-                    <li>Set <code className="rounded bg-slate-100 px-1">DEEPL_API_KEY=…</code> in <code className="rounded bg-slate-100 px-1">backend/.env</code> and restart the backend</li>
-                  </ol>
-                )}
+                <ul className="list-disc space-y-1 pl-5 text-slate-600">
+                  <li>Collection runs: the FCA Collector extension (1.7.0+) translates each post in a "Chrome translator" tab, then the article is published on WordPress.</li>
+                  <li>The first time a language is used, Chrome downloads it after one click (the button in that tab, or <b>Test translator</b> here).</li>
+                  <li>Chrome translates word for word more than an AI would: read the articles before relying on them.</li>
+                </ul>
               </CardBody>
             </Card>
 
