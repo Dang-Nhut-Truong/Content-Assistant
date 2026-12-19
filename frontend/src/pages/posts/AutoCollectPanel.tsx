@@ -10,6 +10,7 @@ import type { Tone } from '@/lib/status';
 import { del, errorMessage, get, post } from '@/services/api';
 import type { CollectJob, CollectJobStatus, Source, WordPressSite } from '@/types';
 import { WP_SITE_KEY } from '@/lib/storageKeys';
+import { translateAndPublish } from '@/lib/publishInBrowser';
 
 /** Suggestions for the number field; any number from 1 to MAX_COUNT can be typed. */
 const COUNTS = [1, 3, 5, 10, 15, 20, 30, 40, 50, 100];
@@ -378,6 +379,33 @@ function ExtensionCard({ version }: { version: string | null }) {
   );
 }
 
+/** Retries one failed article right here: translate in Chrome, then publish (no page change). */
+function RetryButton({ postId }: { postId: string }) {
+  const qc = useQueryClient();
+  const [status, setStatus] = useState<string | null>(null);
+  const retry = useMutation({
+    mutationFn: () => translateAndPublish(postId, { onStatus: setStatus }),
+    onSuccess: () => toast.success('Publishing started'),
+    onError: (err) => toast.error(errorMessage(err)),
+    onSettled: () => {
+      setStatus(null);
+      qc.invalidateQueries({ queryKey: ['collect-jobs'] });
+    },
+  });
+  if (retry.isPending) {
+    return (
+      <span className="flex shrink-0 items-center gap-1 text-xs text-slate-500">
+        <Loader2 className="size-3.5 animate-spin" /> {status ?? 'Starting…'}
+      </span>
+    );
+  }
+  return (
+    <button type="button" onClick={() => retry.mutate()} className="shrink-0 text-xs font-medium text-brand-600 hover:underline">
+      Retry
+    </button>
+  );
+}
+
 /** The articles of a run on WordPress: new link, in progress, or the reason it failed. */
 function PublishedList({ items }: { items: CollectJob['published'] }) {
   const done = items.filter((p) => p.wpStatus === 'PUBLISHED').length;
@@ -398,7 +426,7 @@ function PublishedList({ items }: { items: CollectJob['published'] }) {
               <>
                 <XCircle className="size-4 shrink-0 text-red-500" />
                 <span className="min-w-0 flex-1 truncate text-red-600" title={p.wpError ?? ''}>{p.wpError ?? 'Failed'}</span>
-                <Link to={`/posts/${p.id}`} className="shrink-0 text-xs font-medium text-brand-600 hover:underline">Retry</Link>
+                <RetryButton postId={p.id} />
               </>
             ) : p.wpStatus === 'QUEUED' ? (
               <>

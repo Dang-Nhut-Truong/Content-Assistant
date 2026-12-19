@@ -13,7 +13,7 @@ import { EditPostModal } from './EditPostModal';
 import { PostCaptionSection } from './PostCaptionSection';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
 import { useTranslators } from '@/hooks/useTranslators';
-import { translateInBrowser } from '@/lib/browserTranslator';
+import { translateAndPublish } from '@/lib/publishInBrowser';
 
 export function PostDetailPage() {
   const { id = '' } = useParams();
@@ -256,18 +256,10 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
     mutationFn: async () => {
       // Chrome's translator: read the article, translate it here in the page, then publish the result
       try {
-        setProgress('Reading the article…');
-        const article = await get<{ title: string; content: string; sourceUrl: string }>(`/wordpress/posts/${post.id}/article`);
-        setProgress('Translating in Chrome…');
-        const [title, content] = await translateInBrowser([article.title, article.content], {
+        return await translateAndPublish(post.id, {
           source: post.collectSettings?.language ?? post.originalLanguage,
           target: post.collectSettings?.targetLanguage ?? 'fi',
-          sample: article.content,
           onStatus: setProgress,
-        });
-        setProgress('Publishing…');
-        return await apiPost(`/wordpress/posts/${post.id}/publish`, {
-          translated: { title: title || content.split('\n')[0].slice(0, 200), content, sourceUrl: article.sourceUrl },
         });
       } finally {
         setProgress(null);
