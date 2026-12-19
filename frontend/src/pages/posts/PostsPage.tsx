@@ -3,34 +3,33 @@ import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CircleStop, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
-import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
+import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, useConfirm } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { TranslationRing } from '@/components/translations/TranslationRing';
 import { WpStatusBadge } from '@/components/wordpress/WpStatusBadge';
 import { formatDate, truncate } from '@/lib/format';
-import { WORKFLOW_META, WORKFLOW_STATUSES } from '@/lib/status';
 import { errorMessage, get, post } from '@/services/api';
 import type { Paged, PostListItem, Source } from '@/types';
 
 export function PostsPage() {
-  const [f, setF] = useUrlState({ search: '', status: '', sourceId: '', from: '', to: '', page: '1' });
+  const [f, setF] = useUrlState({ search: '', sourceId: '', day: '', page: '1' });
   const sources = useQuery({ queryKey: ['sources', 'all'], queryFn: () => get<Source[]>('/sources') });
   const query = useQuery({
     queryKey: ['posts', f],
     queryFn: () =>
       get<Paged<PostListItem>>('/posts', {
         search: f.search || undefined,
-        status: f.status || undefined,
         sourceId: f.sourceId || undefined,
-        from: f.from || undefined,
-        to: f.to ? `${f.to}T23:59:59` : undefined,
+        // The chosen day, from 00:00 to 23:59 on this computer's clock
+        from: f.day ? new Date(`${f.day}T00:00:00`).toISOString() : undefined,
+        to: f.day ? new Date(`${f.day}T23:59:59.999`).toISOString() : undefined,
         page: f.page,
       }),
     placeholderData: (prev) => prev,
     // Captions are being translated in the background: refresh until they are done
     refetchInterval: (q) => (q.state.data?.items.some((p) => p.captionStatus === 'PENDING' || p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED') ? 3000 : false),
   });
-  const filtered = Boolean(f.search || f.status || f.sourceId || f.from || f.to);
+  const filtered = Boolean(f.search || f.sourceId || f.day);
 
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -83,7 +82,7 @@ export function PostsPage() {
     <>
       <PageHeader
         title="Collected posts"
-        description="Every Facebook post you have collected, with its workflow status"
+        description="Every Facebook post you have collected"
         actions={
           <div className="flex gap-2">
             {anyRunning && (
@@ -98,12 +97,6 @@ export function PostsPage() {
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
           <SearchInput value={f.search} onChange={(search) => setF({ search })} placeholder="Search captions, notes, URL…" />
-          <select className="field w-auto" value={f.status} onChange={(e) => setF({ status: e.target.value })} aria-label="Status">
-            <option value="">All statuses</option>
-            {WORKFLOW_STATUSES.map((s) => (
-              <option key={s} value={s}>{WORKFLOW_META[s].label}</option>
-            ))}
-          </select>
           <select className="field w-auto" value={f.sourceId} onChange={(e) => setF({ sourceId: e.target.value })} aria-label="Source">
             <option value="">All sources</option>
             {sources.data?.map((s) => (
@@ -111,12 +104,15 @@ export function PostsPage() {
             ))}
           </select>
           <div className="flex items-center gap-1.5 text-sm text-slate-500">
-            <input type="date" className="field w-auto" value={f.from} onChange={(e) => setF({ from: e.target.value })} aria-label="From date" />
-            <span>–</span>
-            <input type="date" className="field w-auto" value={f.to} onChange={(e) => setF({ to: e.target.value })} aria-label="To date" />
+            <input type="date" className="field w-auto" value={f.day} max={todayLocal()} onChange={(e) => setF({ day: e.target.value })} aria-label="Collected on" title="Show only the posts collected on this day" />
+            {f.day && (
+              <button type="button" onClick={() => setF({ day: '' })} className="rounded px-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="All days" title="All days">
+                ✕
+              </button>
+            )}
           </div>
           {filtered && (
-            <Button variant="ghost" size="sm" onClick={() => setF({ search: '', status: '', sourceId: '', from: '', to: '' })}>
+            <Button variant="ghost" size="sm" onClick={() => setF({ search: '', sourceId: '', day: '' })}>
               Clear filters
             </Button>
           )}
@@ -145,18 +141,17 @@ export function PostsPage() {
             ) : (
               <>
                 <div className="overflow-x-auto">
-                  <table className="w-full">
+                  <table className="w-full whitespace-nowrap">
                     <thead>
                       <tr>
                         <th className="table-head w-10">
                           <input type="checkbox" className="size-4 accent-brand-600" checked={allOnPage} onChange={toggleAll} aria-label="Select all posts on this page" />
                         </th>
                         <th className="table-head">Post</th>
-                        <th className="table-head">Source</th>
                         <th className="table-head">Caption</th>
                         <th className="table-head">WordPress</th>
-                        <th className="table-head">Status</th>
-                        <th className="table-head">Collected</th>
+                        <th className="table-head">Collected at</th>
+                        <th className="table-head">Source</th>
                         <th className="table-head"><span className="sr-only">Actions</span></th>
                       </tr>
                     </thead>
@@ -172,7 +167,7 @@ export function PostsPage() {
                                 {p.thumbnail ? <img src={p.thumbnail} alt="" className="size-full object-cover" loading="lazy" /> : <ImageIcon className="m-3.5 size-5 text-slate-300" />}
                               </div>
                               <div className="min-w-0">
-                                <p className="max-w-xs truncate font-medium text-slate-800 hover:text-brand-700">{truncate(p.finalCaption ?? p.originalCaption, 70)}</p>
+                                <p className="max-w-[16rem] truncate font-medium text-slate-800 hover:text-brand-700" title={p.finalCaption ?? p.originalCaption}>{truncate(p.finalCaption ?? p.originalCaption, 60)}</p>
                                 <p className="flex gap-3 text-xs text-slate-400">
                                   <span className="inline-flex items-center gap-1"><ImageIcon className="size-3" />{p.imageCount}</span>
                                   <span className="inline-flex items-center gap-1"><Video className="size-3" />{p.videoCount}</span>
@@ -180,7 +175,6 @@ export function PostsPage() {
                               </div>
                             </Link>
                           </td>
-                          <td className="table-cell text-slate-600">{p.source?.name ?? '—'}</td>
                           <td className="table-cell">
                             {p.captionStatus === 'PENDING' ? (
                               <TranslationRing since={p.updatedAt} chars={p.originalCaption.length} />
@@ -189,11 +183,8 @@ export function PostsPage() {
                             )}
                           </td>
                           <td className="table-cell"><WpStatusBadge status={p.wpStatus} link={p.wpLink} error={p.wpError} /></td>
-                          <td className="table-cell">
-                            <WorkflowBadge status={p.status} />
-                            {p.lastError && <p className="mt-1 max-w-[200px] truncate text-xs text-red-500" title={p.lastError}>{p.lastError}</p>}
-                          </td>
-                          <td className="table-cell whitespace-nowrap text-slate-500">{formatDate(p.collectedAt, false)}</td>
+                          <td className="table-cell text-xs tabular-nums text-slate-500" title={formatDate(p.collectedAt)}>{shortDateTime(p.collectedAt)}</td>
+                          <td className="table-cell"><span className="block max-w-[10rem] truncate text-xs text-slate-600" title={p.source?.name ?? ''}>{p.source?.name ?? '—'}</span></td>
                           <td className="table-cell">
                             <div className="flex justify-end gap-1">
                               {isRunning(p) && (
@@ -217,4 +208,18 @@ export function PostsPage() {
       </Card>
     </>
   );
+}
+
+/** Today as YYYY-MM-DD on this computer's clock (for the date picker's limit). */
+function todayLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Short date and time for the table, e.g. 20/12 16:11 (the year only when it is not this year). */
+function shortDateTime(value: string) {
+  const d = new Date(value);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const year = d.getFullYear() === new Date().getFullYear() ? '' : `/${d.getFullYear()}`;
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}${year} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
