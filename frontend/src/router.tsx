@@ -29,6 +29,7 @@ export const router = createBrowserRouter([
       { path: 'articles/:id', lazy: page(() => import('@/pages/articles/ArticleEditorPage'), 'ArticleEditorPage') },
       { path: 'packages', lazy: page(() => import('@/pages/packages/PackagesPage'), 'PackagesPage') },
       { path: 'packages/:id', lazy: page(() => import('@/pages/packages/PackageDetailPage'), 'PackageDetailPage') },
+      { path: 'wordpress', lazy: page(() => import('@/pages/wordpress/WordPressPublishPage'), 'WordPressPublishPage') },
       { path: 'history', lazy: page(() => import('@/pages/history/HistoryPage'), 'HistoryPage') },
       { path: 'settings', lazy: page(() => import('@/pages/settings/SettingsPage'), 'SettingsPage') },
       { path: '*', lazy: page(() => import('@/pages/NotFoundPage'), 'NotFoundPage') },

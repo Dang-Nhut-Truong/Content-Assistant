@@ -26,7 +26,7 @@ Base URL: `/api`. All endpoints except `POST /auth/login` and `GET /health` requ
 | GET | `/collector/integrations` | available collector integrations |
 | POST | `/collector/preview` | `{ url }` → normalised URL, kind, duplicate, matched source, optional embed |
 | GET | `/collector/jobs` | last 10 automatic collection runs |
-| POST | `/collector/jobs` | `{ pageUrl, count (1-50), autoTranslate?, language? }` → `{ job, token }`; finds or creates the source |
+| POST | `/collector/jobs` | `{ pageUrl, count (1-50), autoTranslate?, language?, targetLanguage?, translator?, requireArticle?, wpSiteId? }` (wpSiteId: publish each article on that WordPress site) → `{ job, token }`; finds or creates the source |
 | GET | `/collector/jobs/:id` | run status, `collected/requested`, `postIds` |
 | POST | `/collector/jobs/:id/cancel` | stop a run |
 | DELETE | `/collector/jobs/:id` | remove a finished run (posts are kept) |
@@ -78,6 +78,21 @@ Translation errors carry a code: `AI_NOT_CONFIGURED` (503), `AI_QUOTA` (429: the
 | POST | `/articles` | `{ postId, originalUrl? }` |
 | GET / PATCH / DELETE | `/articles/:id` | |
 | POST | `/articles/:id/approve` · `/reject` · `/reopen` | |
+
+## WordPress publishing
+The password is stored encrypted (AES-256-GCM, key derived from `JWT_SECRET`) and never returned. Login: Application Password (Basic auth) first, then the normal `wp-login.php` login with a REST nonce.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/wordpress/sites` | saved sites (no password) |
+| POST | `/wordpress/sites` | `{ url, username, password, name? }` — logs in first, saves only if it works (https only, http for localhost) |
+| PATCH / DELETE | `/wordpress/sites/:id` | empty `password` keeps the saved one |
+| POST | `/wordpress/sites/:id/test` | log in again |
+| GET | `/wordpress/sites/:id/categories` | |
+| POST | `/wordpress/posts/:id/publish` | `{ siteId?, engine?, targetLanguage? }` — read the post's article, translate, publish (background; see `wpStatus` / `wpLink` / `wpError` on the post) |
+| GET | `/wordpress/publications?postId` | published posts |
+
+Content is plain text: blank line = paragraph, `## ` subheading, `• ` list item, `> ` quote (converted to HTML on publish).
 
 ## Content packages
 | Method | Path | Notes |

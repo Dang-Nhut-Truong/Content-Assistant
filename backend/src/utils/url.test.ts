@@ -22,3 +22,12 @@ test('detects facebook urls', () => {
 test('slugify handles finnish letters', () => {
   assert.equal(slugify('Äiti löysi koiran järveltä!'), 'aiti-loysi-koiran-jarvelta');
 });
+
+test('facebookPageRoot keeps the id of profile.php links and drops sub-pages', async () => {
+  const { facebookPageRoot } = await import('./url.js');
+  assert.equal(facebookPageRoot('https://www.facebook.com/profile.php?id=61581502181838'), 'https://www.facebook.com/profile.php?id=61581502181838');
+  assert.equal(facebookPageRoot('https://m.facebook.com/profile.php?id=61581502181838&sk=photos&mibextid=x'), 'https://www.facebook.com/profile.php?id=61581502181838');
+  assert.equal(facebookPageRoot('https://www.facebook.com/FabulasReais/photos?ref=page'), 'https://www.facebook.com/fabulasreais');
+  assert.equal(facebookPageRoot('https://www.facebook.com/people/Some-Page/61581502181838/'), 'https://www.facebook.com/profile.php?id=61581502181838');
+  assert.throws(() => facebookPageRoot('https://www.facebook.com/profile.php'));
+});

@@ -2,15 +2,16 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Download, Languages, Play, Puzzle, Square } from 'lucide-react';
-import { Badge, Button, Card, CardBody, CardHeader, Field } from '@/components/ui';
+import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Square, XCircle } from 'lucide-react';
+import { Badge, Button, Card, CardBody, CardHeader, CopyButton, Field } from '@/components/ui';
 import { useTranslators, type CaptionEngine } from '@/hooks/useTranslators';
 import { TARGET_LANGUAGES, timeAgo } from '@/lib/format';
 import type { Tone } from '@/lib/status';
 import { errorMessage, get, post } from '@/services/api';
-import type { CollectJob, CollectJobStatus, Source } from '@/types';
+import type { CollectJob, CollectJobStatus, Source, WordPressSite } from '@/types';
+import { COLLECT_ENGINE_KEY, WP_SITE_KEY } from '@/lib/storageKeys';
 
-const COUNTS = [1, 3, 5, 10, 15, 20, 30, 50];
+const COUNTS = [1, 3, 5, 10, 15, 20, 30, 40, 50];
 
 /** Finnish first: it is what the rest of the workflow (articles, packages) is built for. */
 
@@ -67,18 +68,25 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
   const qc = useQueryClient();
   const extension = useCollectorExtension();
   const translators = useTranslators();
-  const [chosenEngine, setEngine] = useState<CaptionEngine | null>(null);
-  const engine = chosenEngine ?? translators.fallback;
+  // The translator chosen last time is kept: it translates the captions and the WordPress articles of a run
+  const [chosenEngine, setChosenEngine] = useState<CaptionEngine | null>(() => localStorage.getItem(COLLECT_ENGINE_KEY));
+  const setEngine = (e: CaptionEngine) => { setChosenEngine(e); localStorage.setItem(COLLECT_ENGINE_KEY, e); };
+  const engine = chosenEngine && translators.options.some((o) => o.value === chosenEngine) ? chosenEngine : translators.fallback;
   const engineReady = translators.isAvailable(engine);
   const sources = useQuery({ queryKey: ['sources', 'all'], queryFn: () => get<Source[]>('/sources') });
+  const wpSites = useQuery({ queryKey: ['wordpress', 'sites'], queryFn: () => get<WordPressSite[]>('/wordpress/sites') });
+  const [publish, setPublish] = useState(true);
+  const [wpSiteId, setWpSiteId] = useState(() => localStorage.getItem(WP_SITE_KEY) ?? '');
+  const wpSite = wpSites.data?.find((s) => s.id === wpSiteId) ?? wpSites.data?.[0];
 
   const [form, setForm] = useState({ pageUrl: initialPageUrl, count: 5, targetLanguage: 'fi', requireArticle: true });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const willPublish = publish && Boolean(wpSite) && form.requireArticle;
 
   const jobs = useQuery({
     queryKey: ['collect-jobs'],
     queryFn: () => get<CollectJob[]>('/collector/jobs'),
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? 2000 : false),
+    refetchInterval: (q) => (q.state.data?.some((j) => isActive(j) || j.published?.some((p) => p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED')) ? 2000 : false),
   });
   const running = jobs.data?.some(isActive) ?? false;
 
@@ -96,6 +104,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
         language: 'auto',
         autoTranslate: true,
         translator: engine,
+        wpSiteId: willPublish ? wpSite!.id : null,
       });
       try {
         await sendToExtension(job, token);
@@ -170,7 +179,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                     ))}
                   </select>
                 </Field>
-                <Field label="Translate with" htmlFor="a-engine" hint="Switch when one runs out of quota.">
+                <Field label="Translate with" htmlFor="a-engine" hint="Used for captions and WordPress articles. Remembered.">
                   <select id="a-engine" className="field" value={engine} onChange={(e) => setEngine(e.target.value as CaptionEngine)}>
                     {translators.options.map((o) => (
                       <option key={o.value} value={o.value}>
@@ -198,6 +207,35 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                   <span className="block text-slate-500">Each post's comments are checked first; posts without a link are skipped and more posts are read until the number is reached.</span>
                 </span>
               </label>
+
+              <div className="rounded-lg border border-slate-200 p-3">
+                {wpSites.isLoading ? null : wpSite ? (
+                  <label className="flex items-start gap-2 text-sm text-slate-700">
+                    <input type="checkbox" className="mt-0.5 size-4 rounded border-slate-300" checked={publish && form.requireArticle} disabled={!form.requireArticle} onChange={(e) => setPublish(e.target.checked)} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Globe className="size-4 text-slate-400" /> Publish each article on WordPress
+                        {(wpSites.data?.length ?? 0) > 1 ? (
+                          <select className="field h-8 w-auto py-0 text-xs" value={wpSite.id} onChange={(e) => { setWpSiteId(e.target.value); localStorage.setItem(WP_SITE_KEY, e.target.value); }}>
+                            {wpSites.data!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                          </select>
+                        ) : (
+                          <strong>{wpSite.name}</strong>
+                        )}
+                      </span>
+                      <span className="block text-slate-500">
+                        {form.requireArticle
+                          ? 'For every collected post: open its news link, translate the title and text with the translator above, publish it with the first image, and show the new link below.'
+                          : 'Needs "Only posts with a news article link".'}
+                      </span>
+                    </span>
+                  </label>
+                ) : (
+                  <p className="flex items-center gap-2 text-sm text-slate-500">
+                    <Globe className="size-4" /> To publish the articles automatically, <Link className="font-medium text-brand-600 underline" to="/wordpress">log in to your WordPress site</Link> first.
+                  </p>
+                )}
+              </div>
 
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" icon={<Play className="size-4" />} loading={start.isPending} disabled={!extension || running}>
@@ -235,6 +273,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
               <li>It scrolls until it finds the number of new posts you asked for.</li>
               <li>It opens each post and reads the full caption, the images and the article link in the Page's comment.</li>
               <li>Each post is saved here and its caption is translated into the language you chose.</li>
+              <li>With WordPress on, its news article is translated and published, and the new link appears under the run.</li>
             </ol>
             <p className="mt-3 text-xs text-slate-400">
               It only reads what Facebook already shows you, at a human pace. It never posts, likes or comments, and never sends your Facebook login anywhere.
@@ -282,6 +321,7 @@ function JobRow({ job, onStop, stopping }: { job: CollectJob; onStop: () => void
       </div>
       {job.message && <p className={`text-sm ${job.status === 'FAILED' ? 'text-red-600' : 'text-slate-500'}`}>{job.message}</p>}
       {job.translationIssue && <p role="alert" className="text-sm text-amber-700">⚠ {job.translationIssue}</p>}
+      {job.wpSiteId && job.published.length > 0 && <PublishedList items={job.published} />}
     </li>
   );
 }
@@ -313,5 +353,47 @@ function ExtensionCard({ version }: { version: string | null }) {
         )}
       </CardBody>
     </Card>
+  );
+}
+
+/** The articles of a run on WordPress: new link, in progress, or the reason it failed. */
+function PublishedList({ items }: { items: CollectJob['published'] }) {
+  const done = items.filter((p) => p.wpStatus === 'PUBLISHED').length;
+  return (
+    <div className="rounded-lg bg-slate-50 p-3">
+      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">WordPress · {done}/{items.length} published</div>
+      <ul className="space-y-1.5 text-sm">
+        {items.map((p) => (
+          <li key={p.id} className="flex items-center gap-2">
+            {p.wpStatus === 'PUBLISHED' && p.wpLink ? (
+              <>
+                <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+                <a href={p.wpLink} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate text-brand-600 hover:underline">{p.wpLink}</a>
+                <CopyButton text={p.wpLink} />
+                <a href={p.wpLink} target="_blank" rel="noopener noreferrer" aria-label="Open"><ExternalLink className="size-4 text-slate-400 hover:text-slate-700" /></a>
+              </>
+            ) : p.wpStatus === 'FAILED' ? (
+              <>
+                <XCircle className="size-4 shrink-0 text-red-500" />
+                <span className="min-w-0 flex-1 truncate text-red-600" title={p.wpError ?? ''}>{p.wpError ?? 'Failed'}</span>
+                <Link to={`/posts/${p.id}`} className="shrink-0 text-xs font-medium text-brand-600 hover:underline">Retry</Link>
+              </>
+            ) : p.wpStatus === 'QUEUED' ? (
+              <>
+                <Clock className="size-4 shrink-0 text-slate-400" />
+                <span className="min-w-0 flex-1 truncate text-slate-500">Waiting for its turn (2 posts at a time)…</span>
+              </>
+            ) : p.wpStatus === 'PENDING' ? (
+              <>
+                <Loader2 className="size-4 shrink-0 animate-spin text-brand-500" />
+                <span className="min-w-0 flex-1 truncate text-slate-500">Reading, translating and publishing… {p.articleUrl ? new URL(p.articleUrl).hostname : ''}</span>
+              </>
+            ) : (
+              <span className="text-slate-400">Not published (no article link)</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

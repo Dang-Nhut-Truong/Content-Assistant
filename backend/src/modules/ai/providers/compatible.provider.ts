@@ -21,12 +21,14 @@ interface CompatibleConfig {
    * any data (error 524); with streaming the text arrives piece by piece, so long replies get through.
    */
   stream?: () => boolean;
+  /** Longest silence (no generated text) allowed in a streamed reply; default AI_TIMEOUT_MS. */
+  streamIdleMs?: () => number;
   /** Extra request fields, e.g. a lower reasoning effort for faster replies. */
   extraBody?: () => Record<string, unknown>;
 }
 
 /** Reads an OpenAI-style SSE stream and rebuilds a normal (non-streamed) completion. */
-async function readStream(stream: NodeJS.ReadableStream, fallbackModel: string) {
+async function readStream(stream: NodeJS.ReadableStream, fallbackModel: string, onData: () => void = () => undefined) {
   let buffer = '';
   let content = '';
   let finish: string | null = null;
@@ -47,7 +49,10 @@ async function readStream(stream: NodeJS.ReadableStream, fallbackModel: string) 
         }
         model = json.model ?? model;
         const choice = json.choices?.[0];
-        content += choice?.delta?.content ?? '';
+        const piece = choice?.delta?.content ?? '';
+        // Only generated text (or visible reasoning) shows the model is working; keep-alive pings do not
+        if (piece || choice?.delta?.reasoning_content || choice?.delta?.reasoning) onData();
+        content += piece;
         finish = choice?.finish_reason ?? finish;
       } catch (err) {
         if (err instanceof AxiosError) throw err;
@@ -73,6 +78,8 @@ async function streamError(res: { status: number; data: NodeJS.ReadableStream; c
 /** Busy or slow servers: 5xx and Cloudflare 520-524 (524 = the provider took over 100 s). */
 const RETRYABLE = new Set([429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
 const RETRY_DELAYS_MS = [4000, 12000];
+/** Longest a streamed answer may take in total, even while data keeps arriving. */
+const STREAM_MAX_MS = 15 * 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function isSchemaUnsupported(err: unknown) {
@@ -102,6 +109,18 @@ export function compatibleProvider(cfg: CompatibleConfig): AiProvider {
       ];
       const streaming = cfg.stream?.() ?? false;
       const post = async (strictSchema: boolean) => {
+        // Streams are only cut when the provider goes silent (no data for AI_TIMEOUT_MS), never while it is
+        // still writing, so a long article is not lost half way; STREAM_MAX_MS is a last-resort cap.
+        const controller = new AbortController();
+        const idleMs = cfg.streamIdleMs?.() ?? env.AI_TIMEOUT_MS;
+        let idle: NodeJS.Timeout | undefined;
+        const alive = () => {
+          clearTimeout(idle);
+          idle = setTimeout(() => controller.abort(new AxiosError(`${cfg.label} wrote nothing for ${Math.round(idleMs / 1000)} s`, 'ECONNABORTED')), idleMs);
+        };
+        const cap = setTimeout(() => controller.abort(new AxiosError(`${cfg.label} took longer than ${STREAM_MAX_MS / 60000} minutes`, 'ECONNABORTED')), STREAM_MAX_MS);
+        if (streaming) alive();
+        try {
         const res = await axios.post(
           `${cfg.baseUrl}/chat/completions`,
           {
@@ -118,13 +137,21 @@ export function compatibleProvider(cfg: CompatibleConfig): AiProvider {
             headers: { Authorization: `Bearer ${cfg.key()}`, ...cfg.headers },
             timeout: env.AI_TIMEOUT_MS,
             ...(streaming
-              ? { responseType: 'stream' as const, validateStatus: () => true, signal: AbortSignal.timeout(env.AI_TIMEOUT_MS * 2) }
+              ? { responseType: 'stream' as const, validateStatus: () => true, signal: controller.signal }
               : {}),
           },
         );
         if (!streaming) return res;
         if (res.status >= 400) throw await streamError(res as never);
-        return { data: await readStream(res.data, model) };
+        return { data: await readStream(res.data, model, alive) };
+        } catch (err) {
+          // An abort from the idle timer / cap: report it as a timeout, not as a generic cancel
+          if (controller.signal.aborted && controller.signal.reason instanceof AxiosError) throw controller.signal.reason;
+          throw err;
+        } finally {
+          clearTimeout(idle);
+          clearTimeout(cap);
+        }
       };
 
       try {
@@ -193,5 +220,8 @@ export const customProvider = compatibleProvider({
   baseUrl: (env.CUSTOM_BASE_URL ?? '').replace(/\/+$/, ''),
   key: () => (env.CUSTOM_BASE_URL ? env.CUSTOM_API_KEY : undefined),
   stream: () => env.CUSTOM_STREAM,
+  // Without reasoning the first words arrive within seconds: a request silent for 90 s is stuck on a slow
+  // upstream account, and a fresh request is faster than waiting. With reasoning the model thinks silently first.
+  streamIdleMs: () => (env.CUSTOM_REASONING_EFFORT === 'none' ? Math.min(90_000, env.AI_TIMEOUT_MS) : env.AI_TIMEOUT_MS),
   extraBody: () => (env.CUSTOM_REASONING_EFFORT ? { reasoning_effort: env.CUSTOM_REASONING_EFFORT } : {}),
 });

@@ -1,11 +1,10 @@
 import type { CollectJob } from '@prisma/client';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
-import { env } from '../../../config/env.js';
 import { prisma } from '../../../lib/prisma.js';
 import { deleteStoredFile } from '../../../lib/storage.js';
-import { HttpError, notFound } from '../../../utils/http-error.js';
-import { normalizeUrl } from '../../../utils/url.js';
+import { badRequest, HttpError, notFound } from '../../../utils/http-error.js';
+import { facebookPageRoot, facebookPageSlug, normalizeUrl } from '../../../utils/url.js';
 import { aiStatus } from '../../ai/ai.service.js';
 import { deeplConfigured } from '../../translation/deepl.service.js';
 import { translateCaption, type CaptionEngine } from '../../translation/translation.service.js';
@@ -14,6 +13,8 @@ import { createPost } from '../posts.service.js';
 import { DUPLICATE_MESSAGES, findDuplicate } from '../duplicates.js';
 import { checkLink } from '../../../utils/link-check.js';
 import { imageHash } from '../../../lib/dedupe.js';
+import { autoPublishPost } from '../../wordpress/wordpress.service.js';
+import { withPostSlot } from '../../../lib/post-queue.js';
 import type { createJobSchema, extPostSchema } from './jobs.schema.js';
 
 /** A running job whose extension has been silent this long is considered dead. */
@@ -24,13 +25,24 @@ const ACTIVE = ['PENDING', 'RUNNING'] as const;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
-function pageSlug(pageUrl: string) {
-  return new URL(pageUrl).pathname.split('/').filter(Boolean)[0] ?? pageUrl;
-}
+const pageSlug = facebookPageSlug;
 
 function publicJob(job: CollectJob & { source?: { id: string; name: string } | null }) {
   const { tokenHash: _omit, ...rest } = job;
   return rest;
+}
+
+/** Adds each collected post's WordPress state, so the run shows the new article links. */
+async function withPublishing<T extends { postIds: string[]; wpSiteId: string | null }>(jobs: T[]) {
+  const ids = jobs.filter((j) => j.wpSiteId).flatMap((j) => j.postIds);
+  const posts = ids.length
+    ? await prisma.contentPost.findMany({ where: { id: { in: ids } }, select: { id: true, wpStatus: true, wpLink: true, wpError: true, articleUrl: true } })
+    : [];
+  const byId = new Map(posts.map((p) => [p.id, p]));
+  return jobs.map((j) => ({
+    ...j,
+    published: j.wpSiteId ? j.postIds.map((id) => byId.get(id)).filter((p): p is (typeof posts)[number] => Boolean(p)) : [],
+  }));
 }
 
 /** Marks jobs whose extension stopped reporting as FAILED, so the UI never spins forever. */
@@ -53,14 +65,21 @@ async function expireStaleJobs() {
 // ─── App side (session auth) ─────────────────────────────────
 
 export async function createJob(input: z.infer<typeof createJobSchema>, userId?: string) {
-  const pageUrl = normalizeUrl(input.pageUrl, { lowercasePath: true });
-  const slug = pageSlug(pageUrl);
-  // The Page URL is the root of the profile: drop /posts, /photos etc. if the user pasted a sub-page
-  const rootUrl = `https://www.facebook.com/${slug}`;
+  // The Page URL is the root of the profile: drop /posts, /photos etc. if the user pasted a sub-page,
+  // but keep ?id= of profile.php links (without it Facebook opens the user's own profile)
+  let rootUrl: string;
+  try {
+    rootUrl = facebookPageRoot(input.pageUrl);
+  } catch (err) {
+    throw badRequest((err as Error).message);
+  }
+  const slug = pageSlug(rootUrl);
 
   const source =
     (await prisma.source.findUnique({ where: { url: rootUrl } })) ??
     (await prisma.source.create({ data: { url: rootUrl, name: slug } }));
+
+  if (input.wpSiteId && !(await prisma.wordPressSite.findUnique({ where: { id: input.wpSiteId } }))) throw badRequest('The chosen WordPress site no longer exists');
 
   const token = randomBytes(32).toString('base64url');
   const job = await prisma.collectJob.create({
@@ -73,6 +92,7 @@ export async function createJob(input: z.infer<typeof createJobSchema>, userId?:
       targetLanguage: input.targetLanguage,
       translator: input.translator,
       requireArticle: input.requireArticle,
+      wpSiteId: input.wpSiteId || null,
       tokenHash: hashToken(token),
       createdById: userId ?? null,
     },
@@ -88,14 +108,14 @@ export async function listJobs() {
     take: 10,
     include: { source: { select: { id: true, name: true } } },
   });
-  return jobs.map(publicJob);
+  return withPublishing(jobs.map(publicJob));
 }
 
 export async function getJob(id: string) {
   await expireStaleJobs();
   const job = await prisma.collectJob.findUnique({ where: { id }, include: { source: { select: { id: true, name: true } } } });
   if (!job) throw notFound('Collection run');
-  return publicJob(job);
+  return (await withPublishing([publicJob(job)]))[0];
 }
 
 export async function cancelJob(id: string) {
@@ -217,7 +237,7 @@ export async function extAddPost(job: CollectJob, input: z.infer<typeof extPostS
     },
   });
 
-  if (job.autoTranslate && input.caption) queueTranslation(job.id, post.id, job.language, job.targetLanguage, job.translator as CaptionEngine, job.createdById);
+  queuePost(job, post.id, { caption: Boolean(job.autoTranslate && input.caption), article: Boolean(job.wpSiteId && input.articleUrl) });
   return { status: 'created' as const, postId: post.id, done };
 }
 
@@ -292,38 +312,45 @@ const exhausted = new Map<string, CaptionEngine>();
 const RATE_LIMIT_WAIT_MS = 60_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Captions translated at the same time. Several requests in parallel; providers' 429s are retried. */
-const CONCURRENCY = env.TRANSLATE_CONCURRENCY;
-let active = 0;
-const waiting: (() => void)[] = [];
-
-async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= CONCURRENCY) await new Promise<void>((resolve) => waiting.push(resolve));
-  active++;
-  try {
-    return await fn();
-  } finally {
-    active--;
-    waiting.shift()?.();
-  }
-}
-
 /**
  * Translates captions in the background as soon as each post arrives, several at a time, so the
  * extension never waits on the AI. Uses the translator chosen for the run; when it is not
  * configured the post simply waits for translation.
  */
-function queueTranslation(jobId: string, postId: string, language: string, targetLanguage: string, engine: CaptionEngine, userId: string | null) {
-  const ready =
+function captionEngineReady(engine: CaptionEngine) {
+  return (
     engine === 'deepl'
       ? deeplConfigured()
       : engine === 'ai'
         ? aiStatus().configured
-        : aiStatus().available.some((p) => p.id === engine && p.configured);
-  if (!ready) return;
-  // Marked as in progress right away, so opening the post does not start a second translation
-  void prisma.contentPost.update({ where: { id: postId }, data: { captionStatus: 'PENDING' } }).catch(() => undefined);
-  void withSlot(async () => {
+        : aiStatus().available.some((p) => p.id === engine && p.configured)
+  );
+}
+
+/**
+ * Queues one collected post: its caption translation and its article (read → translate → publish on
+ * WordPress) run together once the post's turn comes, TRANSLATE_CONCURRENCY posts at a time (see post-queue), in order.
+ */
+function queuePost(job: CollectJob, postId: string, todo: { caption: boolean; article: boolean }) {
+  const engine = job.translator as CaptionEngine;
+  const caption = todo.caption && captionEngineReady(engine);
+  if (!caption && !todo.article) return;
+  // Marked right away, so opening the post does not start a second translation, and the lists show "waiting"
+  void prisma.contentPost
+    .update({ where: { id: postId }, data: { ...(caption ? { captionStatus: 'PENDING' } : {}), ...(todo.article ? { wpStatus: 'QUEUED', wpError: null } : {}) } })
+    .catch(() => undefined);
+  void withPostSlot(() =>
+    Promise.allSettled([
+      caption ? translateQueuedCaption(job.id, postId, job.language, job.targetLanguage, engine, job.createdById) : Promise.resolve(),
+      todo.article
+        ? autoPublishPost(postId, job.wpSiteId!, { engine: job.translator, targetLanguage: job.targetLanguage, sourceLanguage: job.language, userId: job.createdById })
+        : Promise.resolve(),
+    ]),
+  ).catch((err) => console.warn('[collector] post queue error:', (err as Error).message));
+}
+
+async function translateQueuedCaption(jobId: string, postId: string, language: string, targetLanguage: string, engine: CaptionEngine, userId: string | null) {
+  {
     if (exhausted.get(jobId) === engine) {
       await prisma.contentPost.update({ where: { id: postId }, data: { captionStatus: 'NONE' } }).catch(() => undefined);
       await noteTranslationIssue(jobId, null, 1);
@@ -348,7 +375,7 @@ function queueTranslation(jobId: string, postId: string, language: string, targe
         await noteTranslationIssue(jobId, (err as Error).message, 1);
       }
     }
-  }).catch((err) => console.warn('[collector] translation queue error:', (err as Error).message));
+  }
 }
 
 /** Serialises updates of a run's translation note (translations finish in parallel). */

@@ -12,7 +12,7 @@ Needs the FCA Collector Chrome extension, installed once (see [extension/README.
 1. Paste the **Facebook Page URL** (e.g. `https://www.facebook.com/fabulasreais`) and choose the **number of posts**.
 2. Click **Start collecting**. A Facebook tab opens on the Page's **Photos** tab ("See all photos"); each post photo there opens with the full caption and the comments side by side. If the Photos tab shows no post photos, the extension reads the Page feed instead. Posts collected before are skipped: same post, same article link, same caption (emoji, spacing and links ignored) or the same picture (matched by a perceptual hash, so a re-compressed or resized copy still counts). Caption and link are checked before any image is downloaded. The article link must also still open: a domain that no longer exists, a page that is gone (404/410), a server error (5xx), no answer, or a redirect to a different website counts as dead. When the comments contain several links the first working one is kept; a post with only dead links is skipped (or kept without a link when **Only posts with a news article link** is off).
 3. For each post it first expands "See more" and looks for the news article link in the comments (loading more comments if needed). With **Only posts with a news article link** ticked (default), posts without a link are skipped and the extension reads further down the Page until it has the number you asked for. Kept posts are saved with the full caption, the full-size images and the article link (an article draft is created). The Page is added to **Sources** automatically.
-4. Each caption is translated (into the language and with the translator chosen for the run) as soon as its post arrives, up to `TRANSLATE_CONCURRENCY` (default 5) at the same time, while the extension keeps collecting. Open a post to see the result.
+4. Each caption is translated (into the language and with the translator chosen for the run) as soon as its post arrives, `TRANSLATE_CONCURRENCY` posts at a time (default 2: caption and WordPress article of each post together; the others wait in line), while the extension keeps collecting. Open a post to see the result.
 
 **Recent runs** shows progress (e.g. 3/5) and a **Stop** button. Keep the Facebook tab open until the run ends; it closes by itself.
 
@@ -44,7 +44,13 @@ Manage reusable prompts in **Video Generator → Prompt templates**.
 4. Edit the Finnish title/content, SEO title, meta description and slug; add categories, tags, featured image and attribution.
 5. **Preview**, then **Approve**.
 
-## 6. Content package
+## 6. Publish the articles on WordPress (automatic)
+1. **WordPress tab**: enter the site address, username and password, then **Log in & save** (checked before saving). If the login page has a CAPTCHA or two-factor login, use an *Application Password* (WordPress → Users → Profile → Application Passwords).
+2. **Collect tab**: keep **Publish each article on WordPress** ticked (needs *Only posts with a news article link*) and start the run.
+3. For every collected post, in the background: open its news link → read the title and text → translate them with the run's translator into the run's language → publish on WordPress with the first image as featured image.
+4. The new links appear under the run (*WordPress · n/m published*), in the **WordPress** column of Collected Posts and on the post page. A failed post shows the reason and **Retry**; a post collected without publishing has **Translate & publish**.
+
+## 7. Content package
 **Content Packages → Ready to package → Build package.**
 
 The package page contains everything for manual publishing:

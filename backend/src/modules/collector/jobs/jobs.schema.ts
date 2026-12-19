@@ -10,6 +10,8 @@ export const createJobSchema = z.object({
   targetLanguage: z.string().trim().min(2).max(10).default('fi'),
   translator: captionEngineSchema.default('ai'),
   requireArticle: z.boolean().default(true),
+  /** Publish each article (translated) on this WordPress site; null = do not publish. */
+  wpSiteId: z.string().optional().nullable(),
 });
 
 export const extStartSchema = z.object({

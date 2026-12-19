@@ -31,9 +31,10 @@ const schema = z.object({
   /** Default AI provider (others can still be chosen per translation when their key is set). */
   AI_PROVIDER: z.preprocess(emptyToUndefined, z.enum(['anthropic', 'openai', 'gemini', 'mistral', 'groq', 'openrouter', 'custom']).default('anthropic')),
   AI_MODEL: optionalString,
+  /** Per request; for streamed replies (CUSTOM_STREAM) it is the longest silence allowed, not the total time. */
   AI_TIMEOUT_MS: z.coerce.number().positive().default(180_000),
-  /** Captions of an automatic run translated at the same time. */
-  TRANSLATE_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(5),
+  /** Collected posts processed at the same time (caption + WordPress article each); the rest wait in line. */
+  TRANSLATE_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(2),
   ANTHROPIC_API_KEY: optionalString,
   OPENAI_API_KEY: optionalString,
   OPENAI_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().default('https://api.openai.com/v1')),
@@ -49,8 +50,8 @@ const schema = z.object({
   CUSTOM_LABEL: z.preprocess(emptyToUndefined, z.string().default('Custom AI')),
   /** Stream replies (avoids the 100 s Cloudflare cut-off, error 524). */
   CUSTOM_STREAM: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('true')).transform((v) => v === 'true'),
-  /** Optional reasoning effort for reasoning models: minimal | low | medium | high. */
-  CUSTOM_REASONING_EFFORT: z.preprocess(emptyToUndefined, z.enum(['minimal', 'low', 'medium', 'high']).optional()),
+  /** Optional reasoning effort for reasoning models: none | minimal | low | medium | high ('none' is by far the fastest; translation needs no reasoning). */
+  CUSTOM_REASONING_EFFORT: z.preprocess(emptyToUndefined, z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional()),
   /** Per-provider model overrides (AI_MODEL applies to AI_PROVIDER). */
   ANTHROPIC_MODEL: optionalString,
   OPENAI_MODEL: optionalString,

@@ -149,6 +149,12 @@ model ContentPost {
   finalCaption     String?
   captionApprovedAt DateTime?
 
+  // WordPress track (automatic article publishing)
+  /// QUEUED (waiting in line) | PENDING (in progress) | PUBLISHED | FAILED, null when not published
+  wpStatus         String?
+  wpLink           String?
+  wpError          String?
+
   createdById      String?
   createdBy        User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdAt        DateTime        @default(now())
@@ -160,6 +166,7 @@ model ContentPost {
   article          Article?
   package          ContentPackage?
   history          WorkflowHistory[]
+  publications     WordPressPublication[]
 
   @@index([captionHash])
   @@index([status])
@@ -381,6 +388,8 @@ model CollectJob {
   translator    String           @default("ai")
   /// Only keep posts whose comments (or caption) link to a news article.
   requireArticle Boolean @default(true)
+  /// Publish each post's article on this WordPress site (translated) as soon as it is collected.
+  wpSiteId      String?
   status        CollectJobStatus @default(PENDING)
   message       String?
   /// Problem with the run's background caption translation (e.g. the engine ran out of quota).
@@ -397,4 +406,45 @@ model CollectJob {
 
   @@index([createdAt])
   @@index([status])
+}
+
+/// A WordPress site the editor publishes to. The password is stored encrypted (AES-256-GCM)
+/// and never returned to the browser.
+model WordPressSite {
+  id            String   @id @default(cuid())
+  name          String
+  /// Site address without trailing slash, e.g. https://example.com
+  url           String   @unique
+  username      String
+  passwordEnc   String
+  /// "basic" (application password) or "cookie" (normal login), whichever worked last.
+  authMode      String?
+  /// Display name of the WordPress user, from the last successful check.
+  wpUserName    String?
+  lastCheckedAt DateTime?
+  lastError     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  publications  WordPressPublication[]
+}
+
+/// One post created on a WordPress site from this app.
+model WordPressPublication {
+  id          String        @id @default(cuid())
+  siteId      String
+  site        WordPressSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  postId      String?
+  post        ContentPost?  @relation(fields: [postId], references: [id], onDelete: SetNull)
+  sourceUrl   String?
+  wpPostId    Int
+  title       String
+  link        String
+  /// WordPress status: publish | draft
+  status      String
+  createdById String?
+  createdAt   DateTime      @default(now())
+
+  @@index([postId])
+  @@index([createdAt])
 }

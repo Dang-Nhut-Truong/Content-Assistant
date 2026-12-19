@@ -2,7 +2,16 @@ import type { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { conflict, notFound } from '../../utils/http-error.js';
-import { normalizeUrl } from '../../utils/url.js';
+import { facebookPageRoot, normalizeUrl } from '../../utils/url.js';
+
+/** Same address the collector uses for the Page (profile.php keeps its ?id=). */
+function sourceUrl(input: string) {
+  try {
+    return facebookPageRoot(input);
+  } catch {
+    return normalizeUrl(input, { lowercasePath: true });
+  }
+}
 import { logHistory } from '../workflow/workflow.service.js';
 import type { createSourceSchema, updateSourceSchema } from './sources.schema.js';
 
@@ -43,7 +52,7 @@ async function assertUniqueUrl(url: string, exceptId?: string) {
 }
 
 export async function createSource(input: CreateInput, userId?: string) {
-  const url = normalizeUrl(input.url, { lowercasePath: true });
+  const url = sourceUrl(input.url);
   await assertUniqueUrl(url);
   const source = await prisma.source.create({
     data: { name: input.name, url, description: input.description ?? null, isActive: input.isActive ?? true },
@@ -56,7 +65,7 @@ export async function updateSource(id: string, input: UpdateInput, userId?: stri
   await getSource(id);
   const data: Prisma.SourceUpdateInput = { ...input };
   if (input.url) {
-    data.url = normalizeUrl(input.url, { lowercasePath: true });
+    data.url = sourceUrl(input.url);
     await assertUniqueUrl(data.url, id);
   }
   const source = await prisma.source.update({ where: { id }, data });

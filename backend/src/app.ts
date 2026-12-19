@@ -19,6 +19,7 @@ import { sourcesRouter } from './modules/sources/sources.routes.js';
 import { translationRouter } from './modules/translation/translation.routes.js';
 import { promptTemplatesRouter, videosRouter } from './modules/video/video.routes.js';
 import { workflowRouter } from './modules/workflow/workflow.routes.js';
+import { wordpressRouter } from './modules/wordpress/wordpress.routes.js';
 
 export function createApp() {
   const app = express();
@@ -67,6 +68,7 @@ export function createApp() {
   api.use('/packages', packagesRouter);
   api.use('/workflow', workflowRouter);
   api.use('/settings', settingsRouter);
+  api.use('/wordpress', wordpressRouter);
   app.use('/api', api);
   app.use('/api', notFoundHandler);
 

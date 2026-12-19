@@ -4,6 +4,7 @@ import { Image as ImageIcon, Newspaper, Plus, Video } from 'lucide-react';
 import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, WorkflowBadge } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { TranslationRing } from '@/components/translations/TranslationRing';
+import { WpStatusBadge } from '@/components/wordpress/WpStatusBadge';
 import { formatDate, truncate } from '@/lib/format';
 import { WORKFLOW_META, WORKFLOW_STATUSES } from '@/lib/status';
 import { get } from '@/services/api';
@@ -25,7 +26,7 @@ export function PostsPage() {
       }),
     placeholderData: (prev) => prev,
     // Captions are being translated in the background: refresh until they are done
-    refetchInterval: (q) => (q.state.data?.items.some((p) => p.captionStatus === 'PENDING') ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.items.some((p) => p.captionStatus === 'PENDING' || p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED') ? 3000 : false),
   });
   const filtered = Boolean(f.search || f.status || f.sourceId || f.from || f.to);
 
@@ -80,7 +81,7 @@ export function PostsPage() {
                         <th className="table-head">Post</th>
                         <th className="table-head">Source</th>
                         <th className="table-head">Caption</th>
-                        <th className="table-head">Article</th>
+                        <th className="table-head">WordPress</th>
                         <th className="table-head">Status</th>
                         <th className="table-head">Collected</th>
                       </tr>
@@ -110,7 +111,7 @@ export function PostsPage() {
                               <StatusBadge status={p.captionStatus} />
                             )}
                           </td>
-                          <td className="table-cell">{p.article ? <StatusBadge status={p.article.status} /> : <span className="text-xs text-slate-400">None</span>}</td>
+                          <td className="table-cell"><WpStatusBadge status={p.wpStatus} link={p.wpLink} error={p.wpError} /></td>
                           <td className="table-cell">
                             <WorkflowBadge status={p.status} />
                             {p.lastError && <p className="mt-1 max-w-[200px] truncate text-xs text-red-500" title={p.lastError}>{p.lastError}</p>}

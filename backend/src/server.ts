@@ -12,6 +12,7 @@ async function main() {
     await prisma.$connect();
     // Background caption translations do not survive a restart: release captions left 'in progress'
     const stale = await prisma.contentPost.updateMany({ where: { captionStatus: 'PENDING' }, data: { captionStatus: 'NONE' } });
+    await prisma.contentPost.updateMany({ where: { wpStatus: { in: ['PENDING', 'QUEUED'] } }, data: { wpStatus: 'FAILED', wpError: 'Interrupted by a server restart. Click Retry to publish it.' } });
     if (stale.count) console.log(`↺ ${stale.count} caption(s) were waiting for translation: open the post to translate them`);
   } catch (err) {
     console.error('❌ Cannot connect to PostgreSQL. Start it with `npm run db:local` (or docker compose up -d).');

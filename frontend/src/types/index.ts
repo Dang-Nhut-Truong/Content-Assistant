@@ -221,6 +221,10 @@ export interface PostListItem {
   lastError: string | null;
   thumbnail: string | null;
   imageCount: number;
+  /** Automatic WordPress publishing of the article: QUEUED | PENDING | PUBLISHED | FAILED. */
+  wpStatus: WpStatus | null;
+  wpLink: string | null;
+  wpError: string | null;
   videoCount: number;
   article: { id: string; status: ArticleStatus; finnishTitle: string | null } | null;
   package: { id: string; status: PackageStatus } | null;
@@ -242,6 +246,10 @@ export interface PostDetail {
   captionStatus: CaptionStatus;
   finalCaption: string | null;
   captionApprovedAt: string | null;
+  /** Automatic WordPress publishing of the article: QUEUED | PENDING | PUBLISHED | FAILED. */
+  wpStatus: WpStatus | null;
+  wpLink: string | null;
+  wpError: string | null;
   createdAt: string;
   updatedAt: string;
   images: ContentImage[];
@@ -302,8 +310,57 @@ export interface CollectJob {
   /** Background caption translation problem, e.g. the engine ran out of quota. */
   translationIssue: string | null;
   requireArticle: boolean;
+  /** WordPress site the articles are published on, null = not published. */
+  wpSiteId: string | null;
+  published: { id: string; wpStatus: WpStatus | null; wpLink: string | null; wpError: string | null; articleUrl: string | null }[];
   postIds: string[];
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;
+}
+
+// ─── WordPress publishing ─────────────────────────────────────
+
+export type WpStatus = 'QUEUED' | 'PENDING' | 'PUBLISHED' | 'FAILED';
+
+export interface WordPressSite {
+  id: string;
+  name: string;
+  url: string;
+  username: string;
+  authMode: 'basic' | 'cookie' | null;
+  wpUserName: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface WordPressCategory {
+  id: number;
+  name: string;
+  parent: number;
+}
+
+export interface WordPressPublication {
+  id: string;
+  siteId: string;
+  siteName: string;
+  postId: string | null;
+  sourceUrl: string | null;
+  wpPostId: number;
+  title: string;
+  link: string;
+  status: string;
+  editUrl: string;
+  createdAt: string;
+}
+
+export interface ExtractedArticle {
+  url: string;
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  imageUrl: string | null;
+  content: string | null;
+  wordCount: number;
 }

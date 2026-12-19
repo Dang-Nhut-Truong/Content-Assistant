@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, Clapperboard, Download, ExternalLink, FileText, ImagePlus, PackageCheck, Pencil, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clapperboard, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, CopyButton, PageHeader, QueryState, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
 import { HistoryList } from '@/components/layout/HistoryList';
 import { WorkflowSteps } from '@/components/layout/WorkflowSteps';
@@ -12,6 +12,8 @@ import type { ContentImage, PostDetail } from '@/types';
 import { EditPostModal } from './EditPostModal';
 import { PostCaptionSection } from './PostCaptionSection';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
+import { useTranslators } from '@/hooks/useTranslators';
+import { WP_ENGINE_KEY } from '@/lib/storageKeys';
 
 export function PostDetailPage() {
   const { id = '' } = useParams();
@@ -19,7 +21,7 @@ export function PostDetailPage() {
     queryKey: ['post', id],
     queryFn: () => get<PostDetail>(`/posts/${id}`),
     // A background translation (from an automatic run) is in progress: check again until it is done
-    refetchInterval: (q) => (q.state.data?.captionStatus === 'PENDING' ? 3000 : false),
+    refetchInterval: (q) => (q.state.data?.captionStatus === 'PENDING' || q.state.data?.wpStatus === 'PENDING' || q.state.data?.wpStatus === 'QUEUED' ? 3000 : false),
   });
   return <QueryState query={query}>{(post) => <PostDetailView post={post} />}</QueryState>;
 }
@@ -171,6 +173,9 @@ function PostDetailView({ post }: { post: PostDetail }) {
           </CardBody>
         </Card>
 
+        {/* 4. Article published on WordPress */}
+        {articleUrl && <WordPressSection post={post} onChange={refresh} />}
+
         {/* Everything else */}
         <details className="group rounded-xl border border-slate-200 bg-white">
           <summary className="cursor-pointer px-6 py-4 text-sm font-medium text-slate-600 hover:text-slate-900">More: workflow, video, package, history</summary>
@@ -241,4 +246,60 @@ function downloadAll(post: PostDetail) {
       a.remove();
     }, i * 400);
   });
+}
+
+/** The translated article on WordPress: new link, progress, or the error with Retry. */
+function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () => void }) {
+  const translators = useTranslators();
+  // Default: the translator of the run that collected the post, else the one chosen here last time
+  const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem(WP_ENGINE_KEY));
+  const runEngine = post.collectSettings?.translator;
+  const valid = (e: string | null | undefined) => Boolean(e && translators.options.some((o) => o.value === e));
+  const engine = (valid(chosen) ? chosen : valid(runEngine) ? runEngine : translators.fallback) as string;
+  const pick = (e: string) => { setChosen(e); localStorage.setItem(WP_ENGINE_KEY, e); };
+  const retry = useMutation({
+    mutationFn: () => apiPost(`/wordpress/posts/${post.id}/publish`, { engine }),
+    onSuccess: () => { toast.success('Publishing started'); onChange(); },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <Card>
+      <CardHeader
+        title={<span className="flex items-center gap-2"><StepNumber n={4} /> WordPress article</span>}
+        description="The news article, translated and published on your WordPress site"
+      />
+      <CardBody className="space-y-3 text-sm">
+        {post.wpStatus === 'PUBLISHED' && post.wpLink ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+            <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+            <a href={post.wpLink} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 break-all font-medium text-brand-600 hover:underline">{post.wpLink}</a>
+            <CopyButton text={post.wpLink} />
+            <a href={post.wpLink} target="_blank" rel="noopener noreferrer"><Button size="sm" icon={<ExternalLink className="size-3.5" />}>Open</Button></a>
+          </div>
+        ) : post.wpStatus === 'QUEUED' ? (
+          <p className="flex items-center gap-2 text-slate-600"><Clock className="size-4" /> Waiting for its turn: posts of a run are processed 2 at a time.</p>
+        ) : post.wpStatus === 'PENDING' ? (
+          <p className="flex items-center gap-2 text-brand-700"><Loader2 className="size-4 animate-spin" /> Reading the article, translating and publishing… this takes about a minute.</p>
+        ) : post.wpStatus === 'FAILED' ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">{post.wpError ?? 'Publishing failed'}</span>
+          </div>
+        ) : (
+          <p className="text-slate-500">Not published on WordPress yet.</p>
+        )}
+        {post.wpStatus !== 'PUBLISHED' && post.wpStatus !== 'PENDING' && post.wpStatus !== 'QUEUED' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-600">Translate with</span>
+            <select className="field h-8 w-auto py-0 text-sm" value={engine} onChange={(e) => pick(e.target.value)} aria-label="Translate the article with">
+              {translators.options.map((o) => <option key={o.value} value={o.value} disabled={!o.available}>{o.label}{o.available ? '' : ' - not set up'}</option>)}
+            </select>
+            <Button size="sm" icon={post.wpStatus === 'FAILED' ? <RefreshCw className="size-3.5" /> : <Send className="size-3.5" />} loading={retry.isPending} disabled={!translators.isAvailable(engine)} onClick={() => retry.mutate()}>
+              {post.wpStatus === 'FAILED' ? 'Retry' : 'Translate & publish'}
+            </Button>
+          </div>
+        )}
+      </CardBody>
+    </Card>
+  );
 }

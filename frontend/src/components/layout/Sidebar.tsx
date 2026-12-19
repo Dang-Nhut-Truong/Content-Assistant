@@ -1,12 +1,13 @@
 import { NavLink, useLocation } from 'react-router';
 import clsx from 'clsx';
-import { History, Newspaper, PlusCircle, Rss, Settings, X } from 'lucide-react';
+import { Globe, History, Newspaper, PlusCircle, Rss, Settings, X } from 'lucide-react';
 
 export const NAV = [
   { to: '/posts/new', label: 'Collect', icon: PlusCircle },
   { to: '/sources', label: 'Sources', icon: Rss },
   { to: '/posts', label: 'Collected Posts', icon: Newspaper },
   { to: '/collected-history', label: 'History', icon: History },
+  { to: '/wordpress', label: 'WordPress', icon: Globe },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -56,7 +57,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           ))}
         </nav>
         <div className="border-t border-white/5 px-5 py-4 text-[11px] leading-relaxed text-slate-500">
-          Prepares content for <span className="text-slate-300">manual</span> publishing on Facebook &amp; WordPress.
+          Collects Facebook posts, then translates their news articles and publishes them on WordPress.
         </div>
       </aside>
     </>
