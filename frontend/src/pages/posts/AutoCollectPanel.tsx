@@ -2,12 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Square, XCircle } from 'lucide-react';
-import { Badge, Button, Card, CardBody, CardHeader, CopyButton, Field } from '@/components/ui';
+import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Square, Trash2, XCircle } from 'lucide-react';
+import { Badge, Button, Card, CardBody, CardHeader, CopyButton, Field, useConfirm } from '@/components/ui';
 import { useTranslators } from '@/hooks/useTranslators';
 import { TARGET_LANGUAGES, timeAgo } from '@/lib/format';
 import type { Tone } from '@/lib/status';
-import { errorMessage, get, post } from '@/services/api';
+import { del, errorMessage, get, post } from '@/services/api';
 import type { CollectJob, CollectJobStatus, Source, WordPressSite } from '@/types';
 import { WP_SITE_KEY } from '@/lib/storageKeys';
 
@@ -130,6 +130,24 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
     onSuccess: () => qc.invalidateQueries({ queryKey: ['collect-jobs'] }),
   });
 
+  const confirm = useConfirm();
+  const removeJob = useMutation({
+    mutationFn: (id: string) => del(`/collector/jobs/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['collect-jobs'] }),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const clearAll = async () => {
+    const ok = await confirm({ title: 'Clear all runs?', message: 'Finished runs are removed from this list. Collected posts are kept.', confirmLabel: 'Clear', danger: true });
+    if (!ok) return;
+    try {
+      const r = await post<{ deleted: number }>('/collector/jobs/clear');
+      toast.success(`Cleared ${r.deleted} run(s)`);
+      qc.invalidateQueries({ queryKey: ['collect-jobs'] });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!extension) return toast.error('Install the FCA Collector Chrome extension first');
@@ -242,14 +260,23 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
         </Card>
 
         <Card>
-          <CardHeader title="Recent runs" />
+          <CardHeader
+            title="Recent runs"
+            actions={
+              jobs.data?.some((j) => !isActive(j)) && (
+                <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5 text-red-500" />} onClick={clearAll}>
+                  Clear all
+                </Button>
+              )
+            }
+          />
           <CardBody className="p-0">
             {!jobs.data?.length ? (
               <p className="p-5 text-sm text-slate-500">No collection runs yet.</p>
             ) : (
               <ul className="divide-y divide-slate-100">
                 {jobs.data.map((j) => (
-                  <JobRow key={j.id} job={j} onStop={() => stop.mutate(j.id)} stopping={stop.isPending && stop.variables === j.id} />
+                  <JobRow key={j.id} job={j} onStop={() => stop.mutate(j.id)} stopping={stop.isPending && stop.variables === j.id} onDelete={() => removeJob.mutate(j.id)} />
                 ))}
               </ul>
             )}
@@ -276,7 +303,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
   );
 }
 
-function JobRow({ job, onStop, stopping }: { job: CollectJob; onStop: () => void; stopping: boolean }) {
+function JobRow({ job, onStop, stopping, onDelete }: { job: CollectJob; onStop: () => void; stopping: boolean; onDelete: () => void }) {
   const meta = STATUS[job.status];
   const pct = Math.min(100, Math.round((job.collected / job.requested) * 100));
   return (
@@ -293,12 +320,16 @@ function JobRow({ job, onStop, stopping }: { job: CollectJob; onStop: () => void
               Stop
             </Button>
           ) : (
-            job.collected > 0 &&
-            job.sourceId && (
-              <Link className="font-medium text-brand-600 hover:underline" to={`/posts?sourceId=${job.sourceId}`}>
-                View posts
-              </Link>
-            )
+            <>
+              {job.collected > 0 && job.sourceId && (
+                <Link className="font-medium text-brand-600 hover:underline" to={`/posts?sourceId=${job.sourceId}`}>
+                  View posts
+                </Link>
+              )}
+              <button type="button" onClick={onDelete} aria-label="Remove this run" title="Remove this run" className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-500">
+                <Trash2 className="size-3.5" />
+              </button>
+            </>
           )}
         </div>
       </div>

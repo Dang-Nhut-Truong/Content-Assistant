@@ -148,10 +148,13 @@ function PostDetailView({ post }: { post: PostDetail }) {
           </CardBody>
         </Card>
 
-        {/* 3. News article link */}
+        {/* 3. Article published on WordPress */}
+        {articleUrl && <WordPressSection post={post} onChange={refresh} />}
+
+        {/* 4. News article link */}
         <Card>
           <CardHeader
-            title={<span className="flex items-center gap-2"><StepNumber n={3} /> News article</span>}
+            title={<span className="flex items-center gap-2"><StepNumber n={4} /> News article</span>}
             description="The full-story link found under the Facebook post"
             actions={post.article && <StatusBadge status={post.article.status} />}
           />
@@ -172,9 +175,6 @@ function PostDetailView({ post }: { post: PostDetail }) {
             )}
           </CardBody>
         </Card>
-
-        {/* 4. Article published on WordPress */}
-        {articleUrl && <WordPressSection post={post} onChange={refresh} />}
 
         {/* Everything else */}
         <details className="group rounded-xl border border-slate-200 bg-white">
@@ -289,7 +289,7 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
   return (
     <Card>
       <CardHeader
-        title={<span className="flex items-center gap-2"><StepNumber n={4} /> WordPress article</span>}
+        title={<span className="flex items-center gap-2"><StepNumber n={3} /> WordPress article</span>}
         description="The news article, translated and published on your WordPress site"
       />
       <CardBody className="space-y-3 text-sm">

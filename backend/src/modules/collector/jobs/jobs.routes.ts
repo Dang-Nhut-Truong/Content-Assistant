@@ -16,6 +16,11 @@ collectJobsRouter.post('/', async (req, res) => {
   res.status(201).json(await service.createJob(body(req, createJobSchema), req.user?.id));
 });
 
+/** Clears the finished runs from the list (posts are kept). */
+collectJobsRouter.post('/clear', async (_req, res) => {
+  res.json(await service.clearJobs());
+});
+
 collectJobsRouter.get('/:id', async (req, res) => {
   res.json(await service.getJob(idParam(req)));
 });

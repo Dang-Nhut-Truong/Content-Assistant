@@ -135,6 +135,12 @@ export async function deleteJob(id: string) {
   await prisma.collectJob.delete({ where: { id } });
 }
 
+/** Removes every finished run from the list (running ones stay). Collected posts are kept. */
+export async function clearJobs() {
+  const { count } = await prisma.collectJob.deleteMany({ where: { status: { notIn: [...ACTIVE] } } });
+  return { deleted: count };
+}
+
 // ─── Extension side (job token auth) ─────────────────────────
 
 /** Checks the one-off job token sent by the extension. Throws 401/409 when it may not continue. */
