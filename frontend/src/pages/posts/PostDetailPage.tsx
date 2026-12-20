@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, CircleStop, Clapperboard, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleStop, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, CopyButton, PageHeader, QueryState, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
 import { HistoryList } from '@/components/layout/HistoryList';
 import { WorkflowSteps } from '@/components/layout/WorkflowSteps';
@@ -11,6 +11,7 @@ import { del, errorMessage, get, post as apiPost, upload } from '@/services/api'
 import type { ContentImage, PostDetail } from '@/types';
 import { EditPostModal } from './EditPostModal';
 import { PostCaptionSection } from './PostCaptionSection';
+import { PostVideoSection } from './PostVideoSection';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
 import { useTranslators } from '@/hooks/useTranslators';
 import { translateAndPublish } from '@/lib/publishInBrowser';
@@ -148,13 +149,16 @@ function PostDetailView({ post }: { post: PostDetail }) {
           </CardBody>
         </Card>
 
-        {/* 3. Article published on WordPress */}
+        {/* 3. Video made on Google Flow */}
+        <PostVideoSection post={post} step={<StepNumber n={3} />} onChange={refresh} />
+
+        {/* 4. Article published on WordPress */}
         {articleUrl && <WordPressSection post={post} onChange={refresh} />}
 
-        {/* 4. News article link */}
+        {/* 5. News article link */}
         <Card>
           <CardHeader
-            title={<span className="flex items-center gap-2"><StepNumber n={4} /> News article</span>}
+            title={<span className="flex items-center gap-2"><StepNumber n={5} /> News article</span>}
             description="The full-story link found under the Facebook post"
             actions={post.article && <StatusBadge status={post.article.status} />}
           />
@@ -178,20 +182,10 @@ function PostDetailView({ post }: { post: PostDetail }) {
 
         {/* Everything else */}
         <details className="group rounded-xl border border-slate-200 bg-white">
-          <summary className="cursor-pointer px-6 py-4 text-sm font-medium text-slate-600 hover:text-slate-900">More: workflow, video, package, history</summary>
+          <summary className="cursor-pointer px-6 py-4 text-sm font-medium text-slate-600 hover:text-slate-900">More: workflow, package, history</summary>
           <div className="space-y-6 border-t border-slate-200 p-6">
             <WorkflowSteps post={post} />
             <div className="grid gap-6 md:grid-cols-2">
-              <Card>
-                <CardHeader title="Video" icon={<Clapperboard className="size-4" />} />
-                <CardBody className="space-y-3">
-                  {post.videos.filter((v) => v.status === 'READY').slice(0, 1).map((v) => (
-                    <video key={v.id} src={v.url ?? undefined} controls className="aspect-[9/16] max-h-80 w-full rounded-lg bg-black object-contain" />
-                  ))}
-                  <p className="text-sm text-slate-600">{post.videos.length} video record(s)</p>
-                  <Link to={`/videos/${post.id}`}><Button size="sm" variant="secondary" className="w-full">Open video workspace</Button></Link>
-                </CardBody>
-              </Card>
               <Card>
                 <CardHeader title="Content package" icon={<PackageCheck className="size-4" />} actions={post.package && <StatusBadge status={post.package.status} />} />
                 <CardBody>
@@ -281,7 +275,7 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
   return (
     <Card>
       <CardHeader
-        title={<span className="flex items-center gap-2"><StepNumber n={3} /> WordPress article</span>}
+        title={<span className="flex items-center gap-2"><StepNumber n={4} /> WordPress article</span>}
         description="The news article, translated and published on your WordPress site"
       />
       <CardBody className="space-y-3 text-sm">

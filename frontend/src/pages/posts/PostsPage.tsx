@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CircleStop, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
+import { CircleStop, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
+import { FlowVideoBar, FLOW_STATUS_KEY } from '@/components/videos/FlowVideoBar';
+import { makeVideos } from '@/lib/flowVideo';
 import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, useConfirm } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { TranslationRing } from '@/components/translations/TranslationRing';
@@ -57,6 +59,22 @@ export function PostsPage() {
     }
   };
 
+  const video = async (ids: string[]) => {
+    setBusy(true);
+    try {
+      const r = await makeVideos(ids);
+      const why = r.skipped.length ? ` (${r.skipped.length} skipped: ${[...new Set(r.skipped.map((x) => x.reason))].join(', ')})` : '';
+      if (r.queued) toast.success(`${r.queued} video(s) queued${r.started === 'running' ? ' — added to the videos being made' : ' — making them on Google Flow'}${why}`);
+      else toast.info(`No video queued${why}`);
+      setSelected(new Set());
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      qc.invalidateQueries({ queryKey: FLOW_STATUS_KEY });
+      setBusy(false);
+    }
+  };
+
   const remove = async (ids: string[]) => {
     const ok = await confirm({
       title: ids.length === 1 ? 'Delete this post?' : `Delete ${ids.length} posts?`,
@@ -94,6 +112,7 @@ export function PostsPage() {
           </div>
         }
       />
+      <div className="mb-4 empty:hidden"><FlowVideoBar /></div>
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
           <SearchInput value={f.search} onChange={(search) => setF({ search })} placeholder="Search captions, notes, URL…" />
@@ -120,6 +139,9 @@ export function PostsPage() {
         {selected.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-brand-50/60 px-4 py-2 text-sm">
             <span className="font-medium text-slate-700">{selected.size} selected</span>
+            <Button size="sm" icon={<Clapperboard className="size-3.5" />} disabled={busy} onClick={() => video([...selected])} title="Make one video per post on Google Flow, from its first image">
+              Make videos
+            </Button>
             <Button size="sm" variant="secondary" icon={<CircleStop className="size-3.5" />} disabled={busy} onClick={() => stop([...selected])}>
               Stop translating &amp; publishing
             </Button>

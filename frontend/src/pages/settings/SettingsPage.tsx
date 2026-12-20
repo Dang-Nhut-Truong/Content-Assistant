@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Database, Languages, Lock, Plug, XCircle } from 'lucide-react';
+import { CheckCircle2, Clapperboard, Database, Languages, Lock, Plug, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, Field, PageHeader, QueryState } from '@/components/ui';
 import { useSettings } from '@/hooks/useSettings';
 import { browserTranslatorSupported, translateInBrowser } from '@/lib/browserTranslator';
-import { errorMessage, post } from '@/services/api';
+import { errorMessage, get, patch, post } from '@/services/api';
+import type { PromptTemplate } from '@/types';
 
 export function SettingsPage() {
   const query = useSettings();
@@ -80,6 +81,8 @@ export function SettingsPage() {
               </CardBody>
             </Card>
 
+            <VideoPrompt />
+
             <ChangePassword />
           </div>
         )}
@@ -119,6 +122,39 @@ function ChangePassword() {
           <Field label="Confirm new password" htmlFor="pw-conf"><input id="pw-conf" type="password" autoComplete="new-password" required className="field" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} /></Field>
           <Button type="submit" loading={mut.isPending}>Update password</Button>
         </form>
+      </CardBody>
+    </Card>
+  );
+}
+
+/** The prompt pasted into Google Flow for every automatic video (the default prompt template). */
+function VideoPrompt() {
+  const qc = useQueryClient();
+  const templates = useQuery({ queryKey: ['prompt-templates'], queryFn: () => get<PromptTemplate[]>('/prompt-templates') });
+  const current = templates.data?.find((t) => t.isDefault) ?? null;
+  const [text, setText] = useState('');
+  useEffect(() => setText(current?.prompt ?? ''), [current?.id, current?.prompt]);
+  const save = useMutation({
+    mutationFn: () =>
+      current
+        ? patch(`/prompt-templates/${current.id}`, { prompt: text })
+        : post('/prompt-templates', { name: 'Flow video prompt', category: 'google-flow', prompt: text, isDefault: true }),
+    onSuccess: () => { toast.success('Video prompt saved'); qc.invalidateQueries({ queryKey: ['prompt-templates'] }); },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader
+        title="Video prompt (Google Flow)"
+        icon={<Clapperboard className="size-4" />}
+        description="Pasted into Flow for every video, with the post's image. Flow's own settings (Video, 9:16, 360p, 4 s, x1) are used as you set them in Flow."
+      />
+      <CardBody className="space-y-3">
+        <textarea className="field min-h-64 w-full font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste your Flow prompt here" />
+        <div className="flex items-center gap-3">
+          <Button size="sm" loading={save.isPending} disabled={!text.trim() || text === (current?.prompt ?? '')} onClick={() => save.mutate()}>Save prompt</Button>
+          <span className="text-xs text-slate-400">{text.length.toLocaleString()} / 20,000 characters</span>
+        </div>
       </CardBody>
     </Card>
   );

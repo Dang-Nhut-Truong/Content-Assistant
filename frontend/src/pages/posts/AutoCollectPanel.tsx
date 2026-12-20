@@ -2,15 +2,16 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Square, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Clapperboard, Square, Trash2, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, CopyButton, Field, useConfirm } from '@/components/ui';
 import { useTranslators } from '@/hooks/useTranslators';
 import { TARGET_LANGUAGES, timeAgo } from '@/lib/format';
 import type { Tone } from '@/lib/status';
 import { del, errorMessage, get, post } from '@/services/api';
 import type { CollectJob, CollectJobStatus, Source, WordPressSite } from '@/types';
-import { WP_SITE_KEY } from '@/lib/storageKeys';
+import { MAKE_VIDEOS_KEY, WP_SITE_KEY } from '@/lib/storageKeys';
 import { translateAndPublish } from '@/lib/publishInBrowser';
+import { FlowVideoBar } from '@/components/videos/FlowVideoBar';
 
 /** Suggestions for the number field; any number from 1 to MAX_COUNT can be typed. */
 const COUNTS = [1, 3, 5, 10, 15, 20, 30, 40, 50, 100];
@@ -77,6 +78,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
   const sources = useQuery({ queryKey: ['sources', 'all'], queryFn: () => get<Source[]>('/sources') });
   const wpSites = useQuery({ queryKey: ['wordpress', 'sites'], queryFn: () => get<WordPressSite[]>('/wordpress/sites') });
   const [publish, setPublish] = useState(true);
+  const [makeVideos, setMakeVideos] = useState(() => localStorage.getItem(MAKE_VIDEOS_KEY) === '1');
   const [wpSiteId, setWpSiteId] = useState(() => localStorage.getItem(WP_SITE_KEY) ?? '');
   const wpSite = wpSites.data?.find((s) => s.id === wpSiteId) ?? wpSites.data?.[0];
 
@@ -106,6 +108,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
         autoTranslate: true,
         translator: engine,
         wpSiteId: willPublish ? wpSite!.id : null,
+        makeVideos,
       });
       try {
         await sendToExtension(job, token);
@@ -250,6 +253,23 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                 )}
               </div>
 
+              <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 rounded border-slate-300"
+                  checked={makeVideos}
+                  onChange={(e) => { setMakeVideos(e.target.checked); localStorage.setItem(MAKE_VIDEOS_KEY, e.target.checked ? '1' : '0'); }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2"><Clapperboard className="size-4 text-slate-400" /> Also make a video on Google Flow</span>
+                  {makeVideos && (
+                    <span className="block text-xs text-slate-500">
+                      One video per post, from its first image. Flow opens in its own window: keep it open, logged in to the account with credits.
+                    </span>
+                  )}
+                </span>
+              </label>
+
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" icon={<Play className="size-4" />} loading={start.isPending} disabled={!extension || running}>
                   Start collecting
@@ -259,6 +279,8 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
             </form>
           </CardBody>
         </Card>
+
+        <div className="empty:hidden"><FlowVideoBar /></div>
 
         <Card>
           <CardHeader

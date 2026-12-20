@@ -274,6 +274,12 @@ model GeneratedVideo {
   prompt       String
   status       VideoStatus    @default(PENDING)
   tool         String         @default("google-flow")
+  /// Made by the Chrome extension on Google Flow (queued, then picked up by a VideoRun).
+  auto         Boolean        @default(false)
+  runId        String?
+  /// sha256 of the video file: the same file is never saved for two posts.
+  fileHash     String?
+  flowUrl      String?
 
   originalName String?
   storagePath  String?        @unique
@@ -296,6 +302,8 @@ model GeneratedVideo {
 
   @@index([postId])
   @@index([status])
+  @@index([auto, status])
+  @@index([fileHash])
 }
 
 model Article {
@@ -398,6 +406,8 @@ model CollectJob {
   translator    String           @default("ai")
   /// Only keep posts whose comments (or caption) link to a news article.
   requireArticle Boolean @default(true)
+  /// Make a video on Google Flow for each collected post (the extension does it alongside).
+  makeVideos    Boolean          @default(false)
   /// Publish each post's article on this WordPress site (translated) as soon as it is collected.
   wpSiteId      String?
   status        CollectJobStatus @default(PENDING)
@@ -457,4 +467,24 @@ model WordPressPublication {
 
   @@index([postId])
   @@index([createdAt])
+}
+
+/// One session of the Chrome extension making the queued videos on Google Flow.
+model VideoRun {
+  id          String    @id @default(cuid())
+  /// RUNNING, DONE, FAILED or STOPPED
+  status      String    @default("RUNNING")
+  message     String?
+  made        Int       @default(0)
+  failed      Int       @default(0)
+  /// sha256 of the run token; the token itself is only returned once, to the app.
+  tokenHash   String
+  createdById String?
+  /// Started together with this collection: waits for its new posts until the collection ends.
+  collectJobId String?
+  lastSeenAt  DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status])
 }

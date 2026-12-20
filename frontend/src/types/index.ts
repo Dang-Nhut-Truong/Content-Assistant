@@ -117,6 +117,9 @@ export interface GeneratedVideo {
   prompt: string;
   status: VideoStatus;
   tool: string;
+  /** Made automatically on Google Flow by the Chrome extension. */
+  auto?: boolean;
+  runId?: string | null;
   originalName: string | null;
   storagePath: string | null;
   url: string | null;
@@ -358,4 +361,23 @@ export interface ExtractedArticle {
   imageUrl: string | null;
   content: string | null;
   wordCount: number;
+}
+
+// ─── Automatic videos on Google Flow ──────────────────────────
+export interface VideoRun {
+  id: string;
+  status: 'RUNNING' | 'DONE' | 'FAILED' | 'STOPPED';
+  message: string | null;
+  made: number;
+  failed: number;
+  lastSeenAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface FlowVideoStatus {
+  run: VideoRun | null;
+  /** Videos waiting in the queue / being made right now. */
+  pending: number;
+  generating: number;
 }

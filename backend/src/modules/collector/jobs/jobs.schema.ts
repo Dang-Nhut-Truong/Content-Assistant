@@ -12,6 +12,8 @@ export const createJobSchema = z.object({
   requireArticle: z.boolean().default(true),
   /** Publish each article (translated) on this WordPress site; null = do not publish. */
   wpSiteId: z.string().optional().nullable(),
+  /** Also make a video on Google Flow for each collected post. */
+  makeVideos: z.boolean().default(false),
 });
 
 export const extStartSchema = z.object({

@@ -12,6 +12,7 @@ import { DUPLICATE_MESSAGES, findDuplicate } from '../duplicates.js';
 import { checkLink } from '../../../utils/link-check.js';
 import { imageHash } from '../../../lib/dedupe.js';
 import { autoPublishPost, prepareArticle } from '../../wordpress/wordpress.service.js';
+import { defaultPrompt, queueVideos, startRunForCollect } from '../../video/flow-auto.service.js';
 import { ticket, withPostSlot } from '../../../lib/post-queue.js';
 import type { createJobSchema, extFinishSchema, extMarkSchema, extPostSchema, extTranslatedSchema } from './jobs.schema.js';
 
@@ -79,6 +80,8 @@ export async function createJob(input: z.infer<typeof createJobSchema>, userId?:
 
   if (input.wpSiteId && !(await prisma.wordPressSite.findUnique({ where: { id: input.wpSiteId } }))) throw badRequest('The chosen WordPress site no longer exists');
 
+  if (input.makeVideos) await defaultPrompt(); // needs the Flow video prompt (Settings)
+
   const token = randomBytes(32).toString('base64url');
   const job = await prisma.collectJob.create({
     data: {
@@ -91,6 +94,7 @@ export async function createJob(input: z.infer<typeof createJobSchema>, userId?:
       translator: input.translator,
       requireArticle: input.requireArticle,
       wpSiteId: input.wpSiteId || null,
+      makeVideos: input.makeVideos,
       tokenHash: hashToken(token),
       createdById: userId ?? null,
     },
@@ -179,6 +183,8 @@ export async function extStart(job: CollectJob, pageName?: string) {
     targetLanguage: job.targetLanguage,
     translateCaptions: job.autoTranslate,
     publish: Boolean(job.wpSiteId),
+    // Make videos on Google Flow alongside: a video run tied to this collection (null = none)
+    video: job.makeVideos ? await startRunForCollect(job.id, job.createdById ?? undefined) : null,
     // Where the last photo walk on this Page got to: new photos first, then on from the mark
     walk: source?.walkHead
       ? { head: source.walkHead, tail: source.walkTail, tailUrl: source.walkTailUrl, done: source.walkDone }
@@ -269,6 +275,9 @@ export async function extAddPost(job: CollectJob, input: z.infer<typeof extPostS
   });
 
   queuePost(job, post.id, { caption: Boolean(job.autoTranslate && input.caption), article: Boolean(job.wpSiteId && input.articleUrl) });
+  if (job.makeVideos) {
+    await queueVideos([post.id], { userId: job.createdById ?? undefined }).catch((err) => console.warn('[collect] could not queue the video', post.id, err));
+  }
   return { status: 'created' as const, postId: post.id, done };
 }
 

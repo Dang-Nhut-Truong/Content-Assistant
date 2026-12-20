@@ -64,7 +64,7 @@ export async function listPosts(q: {
         images: { orderBy: { position: 'asc' }, take: 1 },
         article: { select: { id: true, status: true, finnishTitle: true } },
         package: { select: { id: true, status: true } },
-        _count: { select: { images: true, videos: true } },
+        _count: { select: { images: true, videos: { where: { status: 'READY' } } } },
         // newest usable caption translation, for titles in lists
         translations: {
           where: { kind: 'CAPTION', status: { notIn: ['FAILED', 'REJECTED'] } },

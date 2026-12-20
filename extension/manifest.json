@@ -2,15 +2,17 @@
   "manifest_version": 3,
   "name": "Finnish Content Assistant – Collector",
   "short_name": "FCA Collector",
-  "version": "1.8.0",
-  "description": "Collects the newest posts of a Facebook Page you can see in your own browser and sends them to your local Finnish Content Assistant.",
+  "version": "1.9.9",
+  "description": "Collects the newest posts of a Facebook Page you can see in your own browser, and makes videos in your own Google Flow account, for your local Finnish Content Assistant.",
   "minimum_chrome_version": "116",
   "background": {
     "service_worker": "background.js"
   },
   "permissions": [
     "tabs",
-    "scripting"
+    "scripting",
+    "downloads",
+    "storage"
   ],
   "host_permissions": [
     "https://www.facebook.com/*",
@@ -21,7 +23,11 @@
     "http://localhost:5173/*",
     "http://localhost:4000/*",
     "http://127.0.0.1:5173/*",
-    "http://127.0.0.1:4000/*"
+    "http://127.0.0.1:4000/*",
+    "https://flow.google.com/*",
+    "https://labs.google/*",
+    "https://*.googleusercontent.com/*",
+    "https://storage.googleapis.com/*"
   ],
   "content_scripts": [
     {

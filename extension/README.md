@@ -48,3 +48,25 @@ When the run's translator is **Chrome built-in translator**, the extension opens
 ## Going on from the last run
 
 The app remembers, per Page, the newest photo already gone through and the furthest one reached (`/ext/jobs/:id/mark`). A new run takes the new photos first, then opens the furthest photo directly and continues from there.
+
+## Videos on Google Flow (1.9.0)
+
+The extension can also make videos in **your own Google Flow account**, in this Chrome:
+
+1. Log in to <https://flow.google.com> in this Chrome and set the video settings once in Flow
+   (e.g. Video · Ingredients · 9:16 · 360p · 4 s · **x1**). The extension uses them as they are and
+   refuses to start if Flow is set to more than one video per prompt.
+2. Put your prompt in the app: **Settings → Video prompt (Google Flow)**.
+3. In **Collected posts**, select posts and click **Make videos** (or **Make video** on a post page).
+
+For each post, the extension opens a new Flow project, uploads the post's image, pastes the
+prompt, adds the image to the prompt ("Add to prompt"), clicks Create, waits for the video and
+sends it back to the app. Keep the Flow tab open while it works.
+
+It never logs in and never switches Google accounts. When Flow runs out of credits the run stops
+and the videos left stay queued: log in to another account in Flow yourself, then click
+**Start again** in the app. A video Flow refuses ("Unsuccessful", credits refunded by Flow) is
+marked failed with Flow's reason; click **Retry** to make it again.
+
+Flow has no public API, so this follows Flow's web page; if Google changes the page, the
+extension may need an update.

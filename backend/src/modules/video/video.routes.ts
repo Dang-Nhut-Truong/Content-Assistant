@@ -1,12 +1,14 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { env } from '../../config/env.js';
 import { videoUpload } from '../../middleware/upload.js';
 import { body, idParam, query } from '../../middleware/validate.js';
 import { pageResult, paginate } from '../../utils/pagination.js';
 import { safeName } from '../../lib/storage.js';
 import * as templates from './prompt-templates.service.js';
-import { createJobSchema, templateSchema, updateTemplateSchema, updateVideoSchema, uploadFieldsSchema, videoQueueSchema } from './video.schema.js';
+import { createJobSchema, extFlowUrlSchema, extRunFinishSchema, extRunStepSchema, extVideoFailedSchema, queueVideosSchema, stopVideosSchema, templateSchema, updateTemplateSchema, updateVideoSchema, uploadFieldsSchema, videoQueueSchema } from './video.schema.js';
 import * as service from './video.service.js';
+import * as flow from './flow-auto.service.js';
+import { deleteStoredFile } from '../../lib/storage.js';
 
 export const promptTemplatesRouter = Router();
 export const videosRouter = Router();
@@ -42,6 +44,23 @@ videosRouter.post('/upload', videoUpload.single('video'), async (req, res) => {
   res.status(201).json(await service.uploadVideo(req.file, body(req, uploadFieldsSchema), undefined, req.user?.id));
 });
 
+// ─── Automatic videos on Google Flow (the Chrome extension makes them) ───
+/** Queue a video for each post (its first image, or imageId for a single post). */
+videosRouter.post('/auto', async (req, res) => {
+  const input = body(req, queueVideosSchema);
+  res.status(201).json(await flow.queueVideos(input.postIds, { imageId: input.imageId, again: input.again, userId: req.user?.id }));
+});
+/** Latest extension run and how many videos are waiting. */
+videosRouter.get('/auto/status', async (_req, res) => res.json(await flow.flowStatus()));
+/** Start a run: returns a one-off token for the extension (or the run already going). */
+videosRouter.post('/auto/runs', async (req, res) => res.status(201).json(await flow.startRun(req.user?.id)));
+videosRouter.post('/auto/runs/:id/stop', async (req, res) => res.json(await flow.stopRun(idParam(req))));
+videosRouter.post('/auto/stop', async (req, res) => res.json(await flow.stopVideos(body(req, stopVideosSchema).ids)));
+videosRouter.post('/:id/retry', async (req, res) => {
+  await flow.retryVideo(idParam(req), req.user?.id);
+  res.json(await service.getVideo(idParam(req)));
+});
+
 videosRouter.get('/:id', async (req, res) => res.json(await service.getVideo(idParam(req))));
 
 /** Upload the generated file for an existing job */
@@ -67,4 +86,43 @@ videosRouter.get('/:id/download', async (req, res) => {
   const { path, video } = await service.videoFile(idParam(req));
   const ext = path.split('.').pop() ?? 'mp4';
   res.download(path, safeName(`video-${video.postId}-${video.id}.${ext}`));
+});
+
+/**
+ * Extension side: authenticated only by the run token (header X-Run-Token) the app hands to the
+ * extension when a run starts. Mounted at /api/ext/videos, before requireAuth.
+ */
+export const extVideosRouter = Router();
+const runToken = (req: Request) => req.get('x-run-token') ?? undefined;
+const param = (req: Request, name: string) => String(req.params[name] ?? '');
+
+extVideosRouter.post('/:runId/next', async (req, res) => {
+  const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
+  res.json(await flow.extNext(run));
+});
+extVideosRouter.post('/:runId/ping', async (req, res) => {
+  const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
+  res.json(await flow.extStep(run, body(req, extRunStepSchema).step));
+});
+/** multipart/form-data: video */
+extVideosRouter.post('/:runId/videos/:videoId/file', videoUpload.single('video'), async (req, res) => {
+  try {
+    const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
+    res.json(await flow.extVideoFile(run, param(req, 'videoId'), req.file));
+  } catch (err) {
+    if (req.file) await deleteStoredFile(req.file.path).catch(() => undefined);
+    throw err;
+  }
+});
+extVideosRouter.post('/:runId/videos/:videoId/flow', async (req, res) => {
+  const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
+  res.json(await flow.extFlowUrl(run, param(req, 'videoId'), body(req, extFlowUrlSchema).url));
+});
+extVideosRouter.post('/:runId/videos/:videoId/failed', async (req, res) => {
+  const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
+  res.json(await flow.extVideoFailed(run, param(req, 'videoId'), body(req, extVideoFailedSchema)));
+});
+extVideosRouter.post('/:runId/finish', async (req, res) => {
+  const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
+  res.json(await flow.extFinish(run, body(req, extRunFinishSchema)));
 });

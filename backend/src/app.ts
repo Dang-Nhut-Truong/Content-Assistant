@@ -17,7 +17,7 @@ import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { settingsRouter } from './modules/settings/settings.routes.js';
 import { sourcesRouter } from './modules/sources/sources.routes.js';
 import { translationRouter } from './modules/translation/translation.routes.js';
-import { promptTemplatesRouter, videosRouter } from './modules/video/video.routes.js';
+import { extVideosRouter, promptTemplatesRouter, videosRouter } from './modules/video/video.routes.js';
 import { workflowRouter } from './modules/workflow/workflow.routes.js';
 import { wordpressRouter } from './modules/wordpress/wordpress.routes.js';
 
@@ -52,6 +52,7 @@ export function createApp() {
   app.use('/api/auth', authRouter);
   // Browser extension: authenticated per run by a one-off job token, not by the session cookie
   app.use('/api/ext/jobs', extensionRouter);
+  app.use('/api/ext/videos', extVideosRouter);
 
   // Everything below requires a session
   const api = Router();

@@ -460,6 +460,15 @@ async function run(job, appTabId) {
     const pageName = await call(tabId, 'pageName');
     const cfg = await api(job, 'start', { pageName });
     const { count, requireArticle = true } = cfg;
+    // "Also make videos": a Flow run alongside, in its own window, fed by the posts collected here
+    if (cfg.video?.runId && !runningVideoRun) {
+      runningVideoRun = cfg.video.runId;
+      runVideos({ runId: cfg.video.runId, token: cfg.video.token, apiBase: job.apiBase }, { ownWindow: true }).finally(() => {
+        runningVideoRun = null;
+      });
+      await sleep(1500);
+      await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    }
     let onCreated;
     if (cfg.translator === 'browser' && (cfg.translateCaptions || cfg.publish)) {
       tr.tabId = await openTranslator();
@@ -493,5 +502,392 @@ async function run(job, appTabId) {
     if (tabId) await chrome.tabs.remove(tabId).catch(() => {});
     if (tr.tabId) await chrome.tabs.remove(tr.tabId).catch(() => {});
     if (appTabId) await chrome.tabs.update(appTabId, { active: true }).catch(() => {});
+  }
+}
+
+// ─── Videos on Google Flow ──────────────────────────────────────
+// Makes the queued videos one by one in a Google Flow tab of this Chrome, in the Flow account the
+// user is logged in to. It never logs in or switches accounts: out of credits = the run ends and
+// the user logs in to another account in Flow, then starts again from the app.
+
+const FLOW_HOME = 'https://flow.google.com/';
+const VIDEO_TIMEOUT_MS = 8 * 60_000;
+let runningVideoRun = null;
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'start-video') return false;
+  const run = msg.run;
+  if (!run?.runId || !run?.token || !run?.apiBase) {
+    sendResponse({ error: 'Invalid video run request' });
+    return false;
+  }
+  if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/api$/.test(run.apiBase)) {
+    sendResponse({ error: 'The app must run on localhost' });
+    return false;
+  }
+  if (runningVideoRun) {
+    sendResponse({ error: 'Videos are already being made in this browser' });
+    return false;
+  }
+  runningVideoRun = run.runId;
+  sendResponse({ ok: true });
+  runVideos(run).finally(() => {
+    runningVideoRun = null;
+  });
+  return false;
+});
+
+async function videoApi(run, path, payload) {
+  const isForm = payload instanceof FormData;
+  const res = await fetch(`${run.apiBase}/ext/videos/${run.runId}/${path}`, {
+    method: 'POST',
+    headers: { 'X-Run-Token': run.token, ...(isForm ? {} : { 'Content-Type': 'application/json' }) },
+    body: isForm ? payload : JSON.stringify(payload ?? {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 409 && /RUN_NOT_ACTIVE|VIDEO_NOT_IN_RUN/.test(data?.error?.code || '')) throw new StopError(data?.error?.message || 'Stopped');
+  if (!res.ok) throw new Error(data?.error?.message || `App returned HTTP ${res.status}`);
+  return data;
+}
+
+async function flowCall(tabId, fn, arg) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['flow.js'] });
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (name, a) => window.__fcaFlow[name](a),
+    args: [fn, arg ?? {}],
+  });
+  if (!res) throw new Error('Could not reach the Google Flow tab');
+  return res.result;
+}
+
+/**
+ * Makes the page's file picker hand its <input> over instead of opening the Windows "Open" dialog,
+ * while the extension uploads (only when it sets data-fca-catch-picker on the page).
+ */
+function catchFilePicker(tabId) {
+  return chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: () => {
+      if (window.__fcaPickerPatched) return;
+      window.__fcaPickerPatched = true;
+      const catching = () => document.documentElement.dataset.fcaCatchPicker === '1';
+      const hand = (input) => {
+        input.dataset.fcaPicker = '1';
+        if (!input.isConnected) {
+          input.style.display = 'none';
+          document.body.appendChild(input);
+        }
+      };
+      const click = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function () {
+        if (this.type === 'file' && catching()) return hand(this);
+        return click.call(this);
+      };
+      const showPicker = HTMLInputElement.prototype.showPicker;
+      if (showPicker) {
+        HTMLInputElement.prototype.showPicker = function () {
+          if (this.type === 'file' && catching()) return hand(this);
+          return showPicker.call(this);
+        };
+      }
+    },
+  });
+}
+
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function base64ToBlob(b64, type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+/** The finished video: read in the Flow page first, else fetched here (Google file addresses). */
+async function downloadVideo(tabId, src) {
+  const inPage = await flowCall(tabId, 'readVideo', { src });
+  if (inPage?.b64) return base64ToBlob(inPage.b64, inPage.mime || 'video/mp4');
+  if (src.startsWith('blob:')) throw new Error(`Could not read the video from Flow (${inPage?.error || 'unknown error'})`);
+  const res = await fetch(src, { credentials: 'include' });
+  if (!res.ok) throw new Error(`Could not download the video from Flow (HTTP ${res.status})`);
+  return res.blob();
+}
+
+/** Shows what is happening, in the app (run message) and on the Flow page. */
+async function step(run, tabId, text) {
+  console.log('[FCA video]', text);
+  await videoApi(run, 'ping', { step: text }).catch((err) => {
+    if (err instanceof StopError) throw err;
+  });
+  if (tabId) await flowCall(tabId, 'say', { text }).catch(() => {});
+}
+
+/**
+ * Clicks Download → original size on the new video in Flow, catches the download Chrome starts and
+ * reads its file (the file also stays in your Downloads folder).
+ */
+async function downloadFromMenu(tabId) {
+  let created;
+  const caught = new Promise((resolve) => {
+    created = (item) => {
+      const url = item.finalUrl || item.url || '';
+      if (/^(blob:|data:)|google|googleusercontent|googleapis/.test(url)) resolve(item);
+    };
+    chrome.downloads.onCreated.addListener(created);
+  });
+  try {
+    const r = await flowCall(tabId, 'startDownload');
+    if (!r?.ok) throw new Error(r?.error || 'Could not click Download in Flow');
+    const item = await Promise.race([caught, sleep(45000).then(() => null)]);
+    if (!item) throw new Error('Flow did not start the download of the video');
+    const url = item.finalUrl || item.url;
+    if (url.startsWith('blob:')) {
+      const inPage = await flowCall(tabId, 'readVideo', { src: url });
+      if (inPage?.b64) return base64ToBlob(inPage.b64, inPage.mime || 'video/mp4');
+      throw new Error(`Could not read the downloaded video (${inPage?.error || 'unknown error'})`);
+    }
+    const res = await fetch(url, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Could not read the downloaded video (HTTP ${res.status})`);
+    return await res.blob();
+  } finally {
+    chrome.downloads.onCreated.removeListener(created);
+  }
+}
+
+const OUT_OF_CREDITS = 'Out of Flow credits. Log in to another Google account in Flow (in this Chrome), then click Start again in the app.';
+
+/** Downloads the finished video from Flow and sends it to the app, for this post only. */
+async function saveVideo(run, tabId, next, src) {
+  await step(run, tabId, 'Video ready: downloading it from Flow…');
+  await sleep(2000);
+  let blob = null;
+  if (src) blob = await downloadVideo(tabId, src).catch(() => null);
+  if (!blob || blob.size < 10_000) blob = await downloadFromMenu(tabId);
+  if (/^image\//.test(blob.type || '')) throw new Error('Flow gave back a picture, not a video');
+  await step(run, tabId, 'Sending the video to the app…');
+  const form = new FormData();
+  form.append('video', blob, `flow-${next.videoId}.${(blob.type.split('/')[1] || 'mp4').replace('quicktime', 'mov')}`);
+  const saved = await videoApi(run, `videos/${next.videoId}/file`, form);
+  return { ok: !saved?.duplicate };
+}
+
+/**
+ * Retry of a video tried before: open the Flow project of that try. One project holds one post, so a
+ * video found there is this post's video: take it (no new credits). Returns null when there is none.
+ */
+async function recoverVideo(run, tabId, next) {
+  if (!next.flowUrl) return null;
+  try {
+    await step(run, tabId, 'Looking for the video in the Flow project of the earlier try…');
+    await loadUrl(tabId, next.flowUrl);
+    await sleep(between(4000, 5500));
+    const st = await flowCall(tabId, 'state');
+    if (st.loggedOut || !st.inProject) return null;
+    await flowCall(tabId, 'gridSettled');
+    const end = Date.now() + VIDEO_TIMEOUT_MS;
+    while (Date.now() < end) {
+      const f = await flowCall(tabId, 'findVideo');
+      if (f?.status === 'done') return await saveVideo(run, tabId, next, f.src);
+      if (f?.status !== 'working') return null;
+      await step(run, tabId, 'Flow is still making the video of the earlier try…');
+      await sleep(15000);
+    }
+  } catch (err) {
+    if (err instanceof StopError) throw err;
+    console.warn('[FCA] could not take the video of the earlier try', err);
+  }
+  return null;
+}
+
+/** A new, empty Flow project for one post (so its video can never be mixed up with another post's). */
+async function openNewProject(run, tabId) {
+  await step(run, tabId, 'Creating a new Flow project for this post…');
+  await loadUrl(tabId, run.flowHome || (await flowHome()));
+  await sleep(between(3000, 4500));
+  const st = await flowCall(tabId, 'state');
+  if (st.loggedOut) return { stop: 'Google Flow asked to log in. Log in to Flow in this Chrome, then click Start again.', requeue: true };
+  const p = await flowCall(tabId, 'newProject');
+  if (!p?.ok) throw new Error(p?.error || 'Could not open a new Flow project');
+  await sleep(between(2000, 3500));
+  const settings = await flowCall(tabId, 'checkSettings');
+  if (!settings?.ok) return { stop: settings?.error || 'Check the video settings in Flow', requeue: true };
+  return null;
+}
+
+/** One video, in its own project: upload the image, prompt, add the image, check settings, create, wait, send back. */
+async function makeVideo(run, tabId, next) {
+  const recovered = await recoverVideo(run, tabId, next);
+  if (recovered) return recovered;
+  const opened = await openNewProject(run, tabId);
+  if (opened) return opened;
+
+  const origin = run.apiBase.replace(/\/api$/, '');
+  const imgRes = await fetch(`${origin}${next.image.url}`);
+  if (!imgRes.ok) throw new Error(`Could not read the image from the app (HTTP ${imgRes.status})`);
+  const b64 = await blobToBase64(await imgRes.blob());
+
+  await step(run, tabId, 'Uploading the image to Flow…');
+  await catchFilePicker(tabId);
+  let r = await flowCall(tabId, 'uploadImage', { b64, name: next.image.name, mime: next.image.mimeType });
+  if (r?.refused) {
+    // Google's content rules (violence, sensitive content…): skip this post
+    await videoApi(run, `videos/${next.videoId}/failed`, { error: `Flow refused this image: ${r.error}` });
+    return { ok: false, refused: true };
+  }
+  if (!r?.ok) throw new Error(r?.error || 'Upload to Flow failed');
+  await sleep(between(1200, 2200));
+
+  await step(run, tabId, 'Typing the prompt…');
+  r = await flowCall(tabId, 'setPrompt', { text: next.prompt });
+  if (!r?.ok) throw new Error(r?.error || 'Could not type the prompt');
+  await sleep(between(800, 1500));
+  await step(run, tabId, 'Adding the image to the prompt…');
+
+  r = await flowCall(tabId, 'addToPrompt', { name: next.image.name });
+  if (!r?.ok) throw new Error(r?.error || 'Could not add the image to the prompt');
+  await sleep(between(800, 1500));
+
+  // Adding the image may redraw the prompt bar: make sure the prompt is still there
+  r = await flowCall(tabId, 'setPrompt', { text: next.prompt });
+  if (!r?.ok) throw new Error(r?.error || 'Could not type the prompt');
+
+  const settings = await flowCall(tabId, 'checkSettings');
+  if (!settings?.ok) return { stop: settings?.error || 'Check the video settings in Flow', requeue: true };
+
+  await flowCall(tabId, 'gridSettled');
+  await step(run, tabId, 'Clicking Create…');
+  const before = await flowCall(tabId, 'snapshot');
+  r = await flowCall(tabId, 'submit');
+  if (r?.credits) return { stop: OUT_OF_CREDITS, requeue: true };
+  if (!r?.ok) throw new Error(r?.error || 'Could not click Create in Flow');
+  // Remember this post's project: Retry looks there first
+  const here = await flowCall(tabId, 'state').catch(() => null);
+  if (here?.inProject) await videoApi(run, `videos/${next.videoId}/flow`, { url: here.url }).catch((err) => {
+    if (err instanceof StopError) throw err;
+  });
+
+  const end = Date.now() + VIDEO_TIMEOUT_MS;
+  let lastPing = Date.now();
+  while (Date.now() < end) {
+    await sleep(5000);
+    const p = await flowCall(tabId, 'poll', { before });
+    if (p.status === 'done') return saveVideo(run, tabId, next, p.src);
+    if (p.status === 'failed') {
+      const error = p.refused ? `Flow refused this image: ${p.reason}` : `Flow could not make this video: ${p.reason}`;
+      await videoApi(run, `videos/${next.videoId}/failed`, { error });
+      return { ok: false, refused: p.refused };
+    }
+    if (p.status === 'credits') return { stop: OUT_OF_CREDITS, requeue: true };
+    if (Date.now() - lastPing > 30_000) {
+      await step(run, tabId, `Flow is making the video${p.progress != null ? ` (${p.progress}%)` : p.cards != null ? ` (new card not seen yet: ${p.cards} on the page)` : ''}…`);
+      lastPing = Date.now();
+    }
+  }
+  throw new Error('Flow did not finish the video within 8 minutes. Click Retry: it first looks for the video in the same Flow project (no new credits).');
+}
+
+const OWN_TABS_KEY = 'fcaOwnFlowTabs';
+
+/** Flow tabs the extension opened itself (their account may be an old one: never follow them). */
+async function ownFlowTabs() {
+  const r = await chrome.storage.session.get(OWN_TABS_KEY).catch(() => ({}));
+  return new Set(r?.[OWN_TABS_KEY] || []);
+}
+async function markOwnFlowTab(tabId) {
+  const own = await ownFlowTabs();
+  own.add(tabId);
+  await chrome.storage.session.set({ [OWN_TABS_KEY]: [...own].slice(-20) }).catch(() => {});
+}
+
+/**
+ * Flow's home page in the Google account you use for Flow: the one of the Flow tab YOU looked at last
+ * (flow.google.com/u/6/... = the 7th signed-in account), not a tab the extension opened; else the
+ * default account. Chosen once when a run starts.
+ */
+async function flowHome() {
+  const tabs = await chrome.tabs.query({ url: 'https://flow.google.com/*' }).catch(() => []);
+  const own = await ownFlowTabs();
+  tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  const mine = tabs.filter((t) => !own.has(t.id));
+  for (const t of mine.length ? mine : tabs) {
+    const m = (t.url || '').match(/^https:\/\/flow\.google\.com\/u\/(\d+)\//);
+    if (m) return `${FLOW_HOME}u/${m[1]}/`;
+    if (mine.length) return FLOW_HOME; // your last Flow tab is on the default account
+  }
+  return FLOW_HOME;
+}
+
+async function runVideos(run, { ownWindow = false } = {}) {
+  let tabId;
+  let error = null;
+  try {
+    // The account of the run: the one of your last Flow tab, fixed now (opening an older project of
+    // another account for Retry must not switch the account used for new videos)
+    run.flowHome = await flowHome();
+    if (ownWindow) {
+      // Next to the collection: its own window, so both pages stay visible and keep working
+      const win = await chrome.windows.create({ url: run.flowHome, focused: true, state: 'normal', width: 1280, height: 900 });
+      tabId = win.tabs[0].id;
+    } else {
+      const tab = await chrome.tabs.create({ url: run.flowHome, active: true });
+      tabId = tab.id;
+    }
+    await markOwnFlowTab(tabId);
+    await loadUrl(tabId);
+    await sleep(between(3500, 5000));
+
+    await step(run, tabId, `Opening Google Flow (account ${(run.flowHome.match(/\/u\/(\d+)\//) || [])[1] ?? 'default'})…`);
+    const st = await flowCall(tabId, 'state');
+    if (st.loggedOut) {
+      error = 'Google Flow asked to log in. Log in to Flow in this Chrome, then click Start again.';
+      return;
+    }
+
+    let errorsInARow = 0;
+    for (;;) {
+      const next = await videoApi(run, 'next');
+      if (next.done) break;
+      if (next.wait) {
+        // The collection is still going: wait for its next post
+        await step(run, tabId, 'Waiting for the next collected post…');
+        await sleep(15000);
+        continue;
+      }
+      try {
+        await step(run, tabId, 'Reading the post image…');
+        const out = await makeVideo(run, tabId, next);
+        if (out.stop) {
+          if (out.requeue) await videoApi(run, `videos/${next.videoId}/failed`, { error: out.stop, requeue: true });
+          error = out.stop;
+          break;
+        }
+        errorsInARow = 0;
+        if (out.refused) await step(run, tabId, 'Flow refused that image (content rules): skipped it.');
+      } catch (err) {
+        if (err instanceof StopError) throw err;
+        const message = String(err?.message || err).slice(0, 900);
+        console.warn('[FCA] video failed', next.videoId, err);
+        await videoApi(run, `videos/${next.videoId}/failed`, { error: message }).catch(() => {});
+        if (++errorsInARow >= 3) {
+          error = `Stopped after 3 failures in a row. Last one: ${message}`;
+          break;
+        }
+      }
+      await sleep(between(2500, 5000));
+    }
+  } catch (err) {
+    if (err instanceof StopError) return;
+    console.error('[FCA] video run failed', err);
+    error = String(err?.message || err).slice(0, 900);
+  } finally {
+    // The Flow tab stays open so you can see the videos and the credits left
+    await videoApi(run, 'finish', { error }).catch(() => {});
   }
 }

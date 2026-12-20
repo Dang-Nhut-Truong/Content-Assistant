@@ -17,6 +17,17 @@
 
     if (msg.type === 'ping') return announce();
 
+    if (msg.type === 'start-video' && msg.run) {
+      chrome.runtime.sendMessage({ type: 'start-video', run: msg.run }, (reply) => {
+        const error = chrome.runtime.lastError?.message || reply?.error;
+        window.postMessage(
+          { source: 'fca-collector', type: error ? 'video-start-failed' : 'video-started', runId: msg.run.runId, error },
+          window.location.origin,
+        );
+      });
+      return;
+    }
+
     if (msg.type === 'start' && msg.job) {
       chrome.runtime.sendMessage({ type: 'start', job: msg.job }, (reply) => {
         const error = chrome.runtime.lastError?.message || reply?.error;
