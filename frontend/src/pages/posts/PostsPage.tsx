@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CircleStop, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
 import { FlowVideoBar, FLOW_STATUS_KEY } from '@/components/videos/FlowVideoBar';
 import { makeVideos } from '@/lib/flowVideo';
+import { PICKED_POSTS_KEY } from '@/lib/storageKeys';
 import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, useConfirm } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { TranslationRing } from '@/components/translations/TranslationRing';
@@ -14,7 +15,16 @@ import { errorMessage, get, post } from '@/services/api';
 import type { Paged, PostListItem, Source } from '@/types';
 
 export function PostsPage() {
-  const [f, setF] = useUrlState({ search: '', sourceId: '', day: '', page: '1' });
+  const [f, setF] = useUrlState({ search: '', sourceId: '', day: '', page: '1', picked: '' });
+  // Posts picked by the Assistant: only those, selected
+  const pickedIds = useMemo<string[] | null>(() => {
+    if (!f.picked) return null;
+    try {
+      return JSON.parse(sessionStorage.getItem(PICKED_POSTS_KEY) ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  }, [f.picked]);
   const sources = useQuery({ queryKey: ['sources', 'all'], queryFn: () => get<Source[]>('/sources') });
   const query = useQuery({
     queryKey: ['posts', f],
@@ -26,6 +36,7 @@ export function PostsPage() {
         from: f.day ? new Date(`${f.day}T00:00:00`).toISOString() : undefined,
         to: f.day ? new Date(`${f.day}T23:59:59.999`).toISOString() : undefined,
         page: f.page,
+        ...(pickedIds ? { ids: pickedIds.join(','), pageSize: 100 } : {}),
       }),
     placeholderData: (prev) => prev,
     // Captions are being translated in the background: refresh until they are done
@@ -37,6 +48,9 @@ export function PostsPage() {
   const confirm = useConfirm();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (pickedIds) setSelected(new Set(pickedIds));
+  }, [pickedIds]);
   const items = query.data?.items ?? [];
   const isRunning = (p: PostListItem) => p.captionStatus === 'PENDING' || p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED';
   const anyRunning = items.some(isRunning);
@@ -113,6 +127,12 @@ export function PostsPage() {
         }
       />
       <div className="mb-4 empty:hidden"><FlowVideoBar /></div>
+      {pickedIds && (
+        <div className="mb-4 flex items-center gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm text-brand-800">
+          <span className="flex-1">Showing the {pickedIds.length} post(s) picked by the Assistant (all selected).</span>
+          <Button size="sm" variant="ghost" onClick={() => { setSelected(new Set()); setF({ picked: '' }); }}>Show all posts</Button>
+        </div>
+      )}
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
           <SearchInput value={f.search} onChange={(search) => setF({ search })} placeholder="Search captions, notes, URL…" />

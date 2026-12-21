@@ -43,7 +43,7 @@ function useCollectorExtension() {
   return version;
 }
 
-function sendToExtension(job: CollectJob, token: string): Promise<void> {
+export function sendToExtension(job: CollectJob, token: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       window.removeEventListener('message', onMessage);

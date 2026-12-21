@@ -34,6 +34,7 @@ export async function listPosts(q: {
   sourceId?: string;
   from?: Date;
   to?: Date;
+  ids?: string[];
   skip: number;
   take: number;
 }) {
@@ -41,6 +42,7 @@ export async function listPosts(q: {
   const where: Prisma.ContentPostWhereInput = {
     status: statuses ? { in: statuses } : undefined,
     sourceId: q.sourceId,
+    id: q.ids ? { in: q.ids } : undefined,
     collectedAt: q.from || q.to ? { gte: q.from, lte: q.to } : undefined,
     ...(q.search
       ? {

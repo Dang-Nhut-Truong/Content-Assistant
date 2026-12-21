@@ -1,12 +1,13 @@
 import { NavLink, useLocation } from 'react-router';
 import clsx from 'clsx';
-import { Globe, Newspaper, PlusCircle, Rss, Settings, X } from 'lucide-react';
+import { Bot, Globe, Newspaper, PlusCircle, Rss, Settings, X } from 'lucide-react';
 
 export const NAV = [
   { to: '/posts/new', label: 'Collect', icon: PlusCircle },
   { to: '/sources', label: 'Sources', icon: Rss },
   { to: '/posts', label: 'Collected Posts', icon: Newspaper },
   { to: '/wordpress', label: 'WordPress', icon: Globe },
+  { to: '/assistant', label: 'Assistant', icon: Bot },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 

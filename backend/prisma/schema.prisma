@@ -488,3 +488,4 @@ model VideoRun {
 
   @@index([status])
 }
+

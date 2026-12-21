@@ -9,6 +9,7 @@ import { env, isProd, storageRoot, webDistDir } from './config/env.js';
 import { requireAuth } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { articlesRouter } from './modules/articles/articles.routes.js';
+import { assistantRouter } from './modules/assistant/assistant.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { collectJobsRouter, extensionRouter } from './modules/collector/jobs/jobs.routes.js';
 import { collectorRouter, postsRouter } from './modules/collector/posts.routes.js';
@@ -70,6 +71,7 @@ export function createApp() {
   api.use('/workflow', workflowRouter);
   api.use('/settings', settingsRouter);
   api.use('/wordpress', wordpressRouter);
+  api.use('/assistant', assistantRouter);
   app.use('/api', api);
   app.use('/api', notFoundHandler);
 

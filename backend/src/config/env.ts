@@ -33,6 +33,10 @@ const schema = z.object({
 
   FACEBOOK_OEMBED_ACCESS_TOKEN: optionalString,
 
+  /** Gemini API (Google AI Studio) for the in-app Assistant. Server-side only. */
+  GEMINI_API_KEY: optionalString,
+  GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default('gemini-flash-lite-latest')),
+
   GOOGLE_FLOW_URL: z.preprocess(emptyToUndefined, z.string().url().default('https://labs.google/fx/tools/flow')),
 });
 
