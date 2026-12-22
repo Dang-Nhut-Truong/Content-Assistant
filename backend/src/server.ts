@@ -2,6 +2,7 @@ import { env } from './config/env.js';
 import { backfillFingerprints } from './modules/collector/duplicates.js';
 import { prisma } from './lib/prisma.js';
 import { ensureStorageDirs } from './lib/storage.js';
+import { initRealtime } from './lib/realtime.js';
 import { createApp } from './app.js';
 
 async function main() {
@@ -27,6 +28,8 @@ async function main() {
       .then((r) => r.posts + r.images && console.log(`   Duplicate check: fingerprinted ${r.posts} caption(s), ${r.images} image(s)`))
       .catch((err) => console.warn('Fingerprint backfill failed:', (err as Error).message));
   });
+  // Real-time notices to the open app pages (socket.io on /socket.io)
+  initRealtime(server);
   // Long uploads (large videos) need generous timeouts
   server.requestTimeout = 30 * 60_000;
 

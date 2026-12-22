@@ -15,6 +15,8 @@ export default defineConfig({
     proxy: {
       '/api': { target: API, changeOrigin: false },
       '/media': { target: API, changeOrigin: false },
+      // Real-time notices (socket.io, WebSocket)
+      '/socket.io': { target: API, changeOrigin: false, ws: true },
     },
   },
 });

@@ -1,10 +1,17 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { prisma } from '../../lib/prisma.js';
+import { notify, refresh } from '../../lib/realtime.js';
 import { deleteStoredFile, publicMediaUrl } from '../../lib/storage.js';
 import { badRequest, HttpError, notFound } from '../../utils/http-error.js';
 import { logHistory, recomputeStatus } from '../workflow/workflow.service.js';
 import { uploadVideo } from './video.service.js';
+
+/** A post's caption, short, to name it in notices. */
+async function postLabel(postId: string) {
+  const p = await prisma.contentPost.findUnique({ where: { id: postId }, select: { finalCaption: true, originalCaption: true } });
+  return (p?.finalCaption || p?.originalCaption || '').replace(/\s+/g, ' ').slice(0, 90);
+}
 
 /**
  * Videos made automatically on Google Flow by the Chrome extension, in the user's own logged-in
@@ -92,12 +99,15 @@ async function expireStaleRuns() {
   });
   for (const r of stale) {
     await closeRun(r.id, 'FAILED', 'The Chrome extension stopped responding (tab closed or extension reloaded). Start again to continue.');
+    refresh('flow');
+    notify({ level: 'warning', title: 'Google Flow stopped', message: 'The Chrome extension stopped responding (tab closed or extension reloaded). Click Start again to continue.' });
   }
 }
 
 /** Ends a run; the video it was making goes back to the queue. */
 async function closeRun(id: string, status: 'DONE' | 'FAILED' | 'STOPPED', message: string | null) {
-  await prisma.generatedVideo.updateMany({ where: { runId: id, status: 'GENERATING' }, data: { status: 'PENDING', runId: null, startedAt: null, flowUrl: null } }); // no video was made there (e.g. out of credits)
+  // Keeps flowUrl: the video may still finish in that Flow project, and the next try looks there first
+  await prisma.generatedVideo.updateMany({ where: { runId: id, status: 'GENERATING' }, data: { status: 'PENDING', runId: null, startedAt: null } });
   await prisma.videoRun.update({ where: { id }, data: { status, message, finishedAt: new Date() } });
 }
 
@@ -147,6 +157,7 @@ export async function stopRun(id: string) {
   const run = await prisma.videoRun.findUnique({ where: { id } });
   if (!run) throw notFound('Video run');
   if (run.status === 'RUNNING') await closeRun(id, 'STOPPED', 'Stopped by you. Videos still waiting stay in the queue.');
+  refresh('flow');
   return flowStatus();
 }
 
@@ -224,8 +235,9 @@ async function runVideo(run: { id: string }, videoId: string) {
 }
 
 export async function extVideoFile(run: { id: string }, videoId: string, file: Express.Multer.File | undefined) {
+  let current: Awaited<ReturnType<typeof runVideo>>;
   try {
-    await runVideo(run, videoId);
+    current = await runVideo(run, videoId);
   } catch (err) {
     if (file) await deleteStoredFile(file.path).catch(() => undefined);
     throw err;
@@ -241,12 +253,16 @@ export async function extVideoFile(run: { id: string }, videoId: string, file: E
       data: { status: 'FAILED', error: 'Flow gave back a video already saved for another post (not this one). Click Retry to make it again.' },
     });
     await prisma.videoRun.update({ where: { id: run.id }, data: { failed: { increment: 1 } } });
+    refresh('flow', 'posts');
+    notify({ level: 'warning', title: 'Video not saved (same as another post)', message: 'Flow gave back a video already saved for another post. Click Retry on this post.', link: `/posts/${current.postId}` });
     return { ok: false, duplicate: true };
   }
   const video = await uploadVideo(file, { notes: 'Made automatically on Google Flow' }, videoId);
   await prisma.generatedVideo.update({ where: { id: videoId }, data: { fileHash } });
   await clearQueueOf(video.postId, videoId);
   await prisma.videoRun.update({ where: { id: run.id }, data: { made: { increment: 1 } } });
+  refresh('flow', 'posts');
+  notify({ level: 'success', title: 'Video ready', message: await postLabel(video.postId), link: `/posts/${video.postId}` });
   return { ok: true, videoId: video.id };
 }
 
@@ -265,11 +281,13 @@ async function clearQueueOf(postId: string, keepId: string) {
 export async function extVideoFailed(run: { id: string }, videoId: string, input: { error: string; requeue?: boolean }) {
   const video = await runVideo(run, videoId);
   if (input.requeue) {
-    await prisma.generatedVideo.update({ where: { id: videoId }, data: { status: 'PENDING', runId: null, startedAt: null } });
+    // Requeued (e.g. out of credits): no video was made in that Flow project
+    await prisma.generatedVideo.update({ where: { id: videoId }, data: { status: 'PENDING', runId: null, startedAt: null, flowUrl: null } });
   } else {
     await prisma.generatedVideo.update({ where: { id: videoId }, data: { status: 'FAILED', error: input.error.slice(0, 1900) } });
     await prisma.videoRun.update({ where: { id: run.id }, data: { failed: { increment: 1 } } });
     await logHistory({ postId: video.postId, entityType: 'video', entityId: videoId, action: 'video_failed', message: `Google Flow: ${input.error.slice(0, 300)}` });
+    notify({ level: 'warning', title: /refused/i.test(input.error) ? 'Flow refused an image (skipped)' : 'Video failed', message: input.error.slice(0, 240), link: `/posts/${video.postId}` });
   }
   await recomputeStatus(video.postId).catch(() => undefined);
   return { ok: true };
@@ -279,5 +297,11 @@ export async function extFinish(run: { id: string; made: number; failed: number 
   const fresh = await prisma.videoRun.findUniqueOrThrow({ where: { id: run.id } });
   const summary = `Made ${fresh.made} video(s)${fresh.failed ? `, ${fresh.failed} failed` : ''}.`;
   await closeRun(run.id, input.error ? 'FAILED' : 'DONE', input.error ? `${input.error} ${summary}` : summary);
+  refresh('flow', 'posts');
+  notify(
+    input.error
+      ? { level: /credits/i.test(input.error) ? 'warning' : 'error', title: /credits/i.test(input.error) ? 'Google Flow: out of credits' : 'Google Flow stopped', message: `${input.error} ${summary}`.slice(0, 400) }
+      : { level: 'success', title: 'Google Flow: videos done', message: summary },
+  );
   return { ok: true };
 }

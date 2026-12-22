@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
+import { notify, refresh } from '../../lib/realtime.js';
 import { openSecret, sealSecret } from '../../lib/secret-box.js';
 import { absolutePath } from '../../lib/storage.js';
 import { STOPPED_MESSAGE, StoppedError, stillWanted, throwIfStopped, ticket, withPostSlot, type PostTicket } from '../../lib/post-queue.js';
@@ -157,6 +158,8 @@ export async function autoPublishPost(
       opts.userId ?? undefined,
     );
     await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'PUBLISHED', wpLink: pub.link, wpError: null } });
+    refresh('posts', 'collect-jobs', 'wordpress');
+    notify({ level: 'success', title: 'Published on WordPress', message: translated.title.trim().slice(0, 140), link: `/posts/${postId}`, silent: true });
     return pub;
   } catch (err) {
     // Stopped by the user: the Stop action already recorded it on the post
@@ -169,6 +172,8 @@ export async function autoPublishPost(
     const message = (err as Error).message.slice(0, 1000);
     console.warn(`[wordpress] auto-publish failed for ${postId}:`, message);
     await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'FAILED', wpError: message } }).catch(() => undefined);
+    refresh('posts', 'collect-jobs', 'wordpress');
+    notify({ level: 'warning', title: 'WordPress publishing failed', message: message.slice(0, 240), link: `/posts/${postId}` });
     await logHistory({ postId, entityType: 'wordpress', action: 'wordpress_failed', message: `WordPress publishing failed: ${message}`, success: false, userId: opts.userId ?? undefined }).catch(() => undefined);
     throw err;
   }

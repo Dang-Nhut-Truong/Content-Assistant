@@ -2,6 +2,7 @@ import type { CollectJob } from '@prisma/client';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { prisma } from '../../../lib/prisma.js';
+import { notify, refresh } from '../../../lib/realtime.js';
 import { deleteStoredFile } from '../../../lib/storage.js';
 import { badRequest, HttpError, notFound } from '../../../utils/http-error.js';
 import { facebookPageRoot, facebookPageSlug, normalizeUrl } from '../../../utils/url.js';
@@ -278,6 +279,7 @@ export async function extAddPost(job: CollectJob, input: z.infer<typeof extPostS
   if (job.makeVideos) {
     await queueVideos([post.id], { userId: job.createdById ?? undefined }).catch((err) => console.warn('[collect] could not queue the video', post.id, err));
   }
+  refresh('posts', 'collect-jobs', ...(job.makeVideos ? (['flow'] as const) : []));
   return { status: 'created' as const, postId: post.id, done };
 }
 
@@ -347,7 +349,31 @@ export async function extFinish(job: CollectJob, error?: string, walk?: z.infer<
     message,
     userId: job.createdById,
   });
+  await notifyFinished(fresh, error, walk);
   return getJob(job.id);
+}
+
+/** Tells the open app pages how the run ended; says clearly when the Page has no new posts left. */
+async function notifyFinished(job: CollectJob, error: string | undefined, walk: z.infer<typeof extFinishSchema>['walk'] | undefined) {
+  const page = job.sourceId ? (await prisma.source.findUnique({ where: { id: job.sourceId }, select: { name: true } }))?.name : null;
+  const name = page ?? job.pageUrl;
+  refresh('collect-jobs', 'posts');
+  if (error) {
+    notify({ level: 'error', title: `Collect failed: ${name}`, message: error.slice(0, 300), link: '/posts/new' });
+    return;
+  }
+  const outOfPosts = job.collected < job.requested && Boolean(walk?.reachedEnd || walk?.upToDate || !walk);
+  if (outOfPosts) {
+    const seen = walk?.photos ? ` It went through all ${walk.photos} photo(s): ${walk.known} already collected${walk.noArticle ? `, ${walk.noArticle} without an article link` : ''}.` : '';
+    notify({
+      level: 'warning',
+      title: job.collected ? `${name}: only ${job.collected} of ${job.requested} new post(s)` : `${name} has no new posts to collect`,
+      message: `The Page has no more new posts right now.${seen} Try again after it posts more, or collect from another Page.`,
+      link: '/posts/new',
+    });
+    return;
+  }
+  notify({ level: 'success', title: `Collect finished: ${name}`, message: `Collected ${job.collected} of ${job.requested} post(s).`, link: '/posts' });
 }
 
 async function bump(job: CollectJob, data: { skipped: { increment: number } }, message: string) {
