@@ -288,3 +288,24 @@ export async function listPublications(q: { postId?: string; skip: number; take:
     total,
   };
 }
+
+/**
+ * The post's published WordPress article: its link and the public URL of its featured image
+ * (services such as Make.com fetch the photo from there). Null when it was never published.
+ */
+export async function publishedArticle(postId: string): Promise<{ link: string; imageUrl: string | null } | null> {
+  const pub = await prisma.wordPressPublication.findFirst({ where: { postId, status: 'publish' }, orderBy: { createdAt: 'desc' }, include: { site: true } });
+  if (!pub) return null;
+  let imageUrl: string | null = null;
+  try {
+    const creds = credentials(pub.site);
+    const { data: wpPost } = await wpRequest<{ featured_media?: number }>(creds, 'GET', `/wp/v2/posts/${pub.wpPostId}`, { params: { _fields: 'featured_media' } });
+    if (wpPost.featured_media) {
+      const { data: media } = await wpRequest<{ source_url?: string }>(creds, 'GET', `/wp/v2/media/${wpPost.featured_media}`, { params: { _fields: 'source_url' } });
+      imageUrl = media.source_url ?? null;
+    }
+  } catch (err) {
+    console.warn(`[wordpress] featured image lookup failed for ${postId}:`, (err as Error).message);
+  }
+  return { link: pub.link, imageUrl };
+}

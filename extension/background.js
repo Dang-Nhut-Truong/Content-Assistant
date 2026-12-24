@@ -891,3 +891,102 @@ async function runVideos(run, { ownWindow = false } = {}) {
     await videoApi(run, 'finish', { error }).catch(() => {});
   }
 }
+
+// ─── Meta Business Suite: fill the bulk tools (the user checks and posts) ───────────────────────
+
+let fillingMeta = false;
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'fill-meta') return false;
+  const jobs = Array.isArray(msg.jobs) ? msg.jobs : [];
+  const valid = (job) => job && /^\d{5,25}$/.test(job.assetId || '') && ['photo', 'video'].includes(job.kind) && Array.isArray(job.rows) && job.rows.length > 0;
+  if (!jobs.length || !jobs.every(valid)) {
+    sendResponse({ error: 'Invalid Business Suite request' });
+    return false;
+  }
+  if (fillingMeta) {
+    sendResponse({ error: 'Business Suite is already being filled in this browser' });
+    return false;
+  }
+  fillingMeta = true;
+  sendResponse({ ok: true });
+  (async () => {
+    // One Page after the other, each in its own tab
+    for (const job of jobs) await fillMeta(job).catch((err) => console.warn('[FCA meta]', err));
+  })().finally(() => {
+    fillingMeta = false;
+  });
+  return false;
+});
+
+async function metaCall(tabId, fn, arg) {
+  // Each step gets its own label so an error says where it happened
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['meta.js'] }).catch((err) => {
+    throw new Error(`loading meta.js (${fn}): ${err?.message || err}`);
+  });
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (name, a) => window.__fcaMeta[name](a),
+    args: [fn, arg ?? {}],
+  }).catch((err) => {
+    throw new Error(`${fn}: ${err?.message || err}`);
+  });
+  if (!res) throw new Error('Could not reach the Business Suite tab');
+  return res.result;
+}
+
+const say = (s) => (s === 'ok' ? null : s);
+
+/** Opens the Page's bulk tool and fills it: photos row by row, or all videos at once. */
+async function fillMeta(job) {
+  const url = job.kind === 'video'
+    ? `https://business.facebook.com/latest/bulk_upload_composer?asset_id=${job.assetId}`
+    : `https://business.facebook.com/latest/bulk_post_composer/?asset_id=${job.assetId}`;
+  const tab = await chrome.tabs.create({ url, active: true });
+  await loadUrl(tab.id);
+  await sleep(2500);
+  const notes = [];
+  const rows = job.rows.map((r) => ({ at: r.at, comment: r.comment, status: '', problem: false }));
+  // The panel shows each step, so a stop is visible on the page
+  const progress = (text) => metaCall(tab.id, 'showPanel', { title: text, rows, notes }).catch(() => undefined);
+  try {
+  await progress('Waiting for the bulk page to load…');
+  const ready = await metaCall(tab.id, 'waitReady');
+  if (!ready?.ok) {
+    notes.push({ ok: false, text: 'The bulk page did not load: is this browser logged in to the Facebook account that manages this Page?' });
+  } else {
+    await catchFilePicker(tab.id);
+    if (job.kind === 'photo') {
+      await progress(`Making ${job.rows.length} row(s)…`);
+      const count = await metaCall(tab.id, 'setRowCount', { n: job.rows.length });
+      if (count.rows !== job.rows.length) notes.push({ ok: false, text: `The table has ${count.rows} rows instead of ${job.rows.length}` });
+      for (let i = 0; i < job.rows.length && i < count.rows; i++) {
+        await progress(`Filling row ${i + 1} of ${job.rows.length}…`);
+        const r = await metaCall(tab.id, 'fillPostRow', { index: i, ...job.rows[i] });
+        const problems = [say(r.media) && `photo: ${r.media}`, say(r.caption) && `caption: ${r.caption}`, say(r.time) && `time: ${r.time}`, r.error].filter(Boolean);
+        rows[i].status = problems.length ? problems.join(' · ') : '✓ filled';
+        rows[i].problem = problems.length > 0;
+      }
+    } else {
+      await progress(`Adding ${job.rows.length} video(s)…`);
+      const added = await metaCall(tab.id, 'addVideos', { files: job.rows.map((r) => r.media) });
+      notes.push(added.ok ? { ok: true, text: `✓ ${job.rows.length} video(s) added` } : { ok: false, text: `Videos not added (${added.error}): add them by hand.` });
+      if (added.ok) {
+        for (let i = 0; i < job.rows.length; i++) {
+          const r = await metaCall(tab.id, 'fillVideoRow', { index: i, caption: job.rows[i].caption, at: job.rows[i].at });
+          const problems = [say(r.caption) && `description: ${r.caption}`, say(r.time) && `time: ${r.time}`].filter(Boolean);
+          rows[i].status = problems.length ? problems.join(' · ') : '✓ filled';
+          rows[i].problem = problems.length > 0;
+        }
+      }
+    }
+  }
+  } catch (err) {
+    console.warn('[FCA meta]', err);
+    notes.push({ ok: false, text: `Stopped: ${err?.message || err}` });
+  }
+  const title = job.kind === 'photo'
+    ? 'Check each row, then press “Đăng”. Back in the app, press “I posted them”. Once each post is live, add its comment.'
+    : 'Check each video and its time, then press “Đăng”. Back in the app, press “I posted them”. Once each post is live, add its comment.';
+  await metaCall(tab.id, 'showPanel', { title, rows, notes });
+}

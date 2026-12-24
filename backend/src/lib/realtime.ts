@@ -24,7 +24,7 @@ export interface Notice {
 }
 
 /** What changed, so pages refetch: posts, collect-jobs, flow, wordpress. */
-export type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress';
+export type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress' | 'facebook';
 
 const ROOM = 'app';
 const KEEP = 50;

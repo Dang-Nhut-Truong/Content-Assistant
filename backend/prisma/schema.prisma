@@ -177,6 +177,7 @@ model ContentPost {
   package          ContentPackage?
   history          WorkflowHistory[]
   publications     WordPressPublication[]
+  facebookSchedules FacebookSchedule[]
 
   @@index([captionHash])
   @@index([status])
@@ -489,3 +490,43 @@ model VideoRun {
   @@index([status])
 }
 
+
+/// A post handed to Make.com, which schedules it on the Facebook Page (Facebook holds it until then).
+/// A Facebook Page posts are scheduled on, in Meta Business Suite (asset_id in its address).
+model FacebookPage {
+  id        String   @id @default(cuid())
+  name      String
+  /// Business Suite asset_id of the Page (business.facebook.com/latest/...?asset_id=…)
+  assetId   String   @unique
+  /// Which Facebook account (or Edge profile) manages it, for the user's own reference
+  account   String?
+  createdAt DateTime @default(now())
+  schedules FacebookSchedule[]
+}
+
+/// A post scheduled by hand in Meta Business Suite (filled by the extension); it holds its posting time.
+model FacebookSchedule {
+  id          String        @id @default(cuid())
+  postId      String
+  post        ContentPost   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  pageId      String?
+  page        FacebookPage? @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  /// photo or video
+  kind        String        @default("photo")
+  scheduledAt DateTime
+  message     String
+  link        String?
+  status      String        @default("SENT")
+  createdById String?
+  createdAt   DateTime      @default(now())
+
+  @@index([postId])
+  @@index([pageId, scheduledAt])
+}
+
+/// Small settings changed from the app (key → value), e.g. the daily Facebook posting times.
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -12,6 +12,7 @@ import type { ContentImage, PostDetail } from '@/types';
 import { EditPostModal } from './EditPostModal';
 import { PostCaptionSection } from './PostCaptionSection';
 import { PostVideoSection } from './PostVideoSection';
+import { FacebookScheduleSection } from '@/components/facebook/FacebookScheduleSection';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
 import { useTranslators } from '@/hooks/useTranslators';
 import { translateAndPublish } from '@/lib/publishInBrowser';
@@ -154,6 +155,9 @@ function PostDetailView({ post }: { post: PostDetail }) {
 
         {/* 4. Article published on WordPress */}
         {articleUrl && <WordPressSection post={post} onChange={refresh} />}
+
+        {/* Scheduled on the Facebook Page through Make.com */}
+        <FacebookScheduleSection postId={post.id} />
 
         {/* 5. News article link */}
         <Card>

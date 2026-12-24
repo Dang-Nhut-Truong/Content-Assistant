@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CircleStop, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
+import { FillBusinessSuiteModal } from '@/components/facebook/FillBusinessSuiteModal';
+import { CalendarClock, CircleStop, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
 import { FlowVideoBar, FLOW_STATUS_KEY } from '@/components/videos/FlowVideoBar';
 import { makeVideos } from '@/lib/flowVideo';
 import { PICKED_POSTS_KEY } from '@/lib/storageKeys';
@@ -48,6 +49,7 @@ export function PostsPage() {
   const confirm = useConfirm();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [fbOpen, setFbOpen] = useState(false);
   useEffect(() => {
     if (pickedIds) setSelected(new Set(pickedIds));
   }, [pickedIds]);
@@ -162,6 +164,9 @@ export function PostsPage() {
             <Button size="sm" icon={<Clapperboard className="size-3.5" />} disabled={busy} onClick={() => video([...selected])} title="Make one video per post on Google Flow, from its first image">
               Make videos
             </Button>
+            <Button size="sm" icon={<CalendarClock className="size-3.5" />} disabled={busy} onClick={() => setFbOpen(true)} title="Fill Meta Business Suite's bulk tool of a Page with these posts; you post them there">
+              Fill Business Suite
+            </Button>
             <Button size="sm" variant="secondary" icon={<CircleStop className="size-3.5" />} disabled={busy} onClick={() => stop([...selected])}>
               Stop translating &amp; publishing
             </Button>
@@ -248,6 +253,7 @@ export function PostsPage() {
           }
         </QueryState>
       </Card>
+      {fbOpen && <FillBusinessSuiteModal open postIds={[...selected]} onClose={() => setFbOpen(false)} />}
     </>
   );
 }

@@ -1,0 +1,96 @@
+import { useQuery } from '@tanstack/react-query';
+import { get } from '@/services/api';
+
+export type PostKind = 'photo' | 'video';
+
+export interface FacebookPage {
+  id: string;
+  name: string;
+  assetId: string;
+  account: string | null;
+}
+
+export interface FacebookScheduleRow {
+  id: string;
+  postId: string;
+  kind: PostKind;
+  scheduledAt: string;
+  link: string | null;
+  createdAt: string;
+  page: { id: string; name: string } | null;
+}
+
+export interface PlanRow {
+  postId: string;
+  skip?: string;
+  caption?: string;
+  comment?: string | null;
+  media?: { path: string; mime: string };
+  at?: string;
+}
+
+export interface Plan {
+  page: FacebookPage;
+  kind: PostKind;
+  rows: PlanRow[];
+}
+
+export function useFacebookPages() {
+  return useQuery({ queryKey: ['facebook', 'pages'], queryFn: () => get<FacebookPage[]>('/facebook/pages') });
+}
+
+export function useFacebookStatus() {
+  return useQuery({ queryKey: ['facebook', 'status'], queryFn: () => get<{ photoSlots: string[]; videoSlots: string[]; minLeadMinutes: number; maxLeadDays: number }>('/facebook/status'), staleTime: 60_000 });
+}
+
+/** A Date as the value of an <input type="datetime-local"> (local time). */
+export function toLocalInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** The comment under a live post: the WordPress link through Facebook's link page. */
+export const commentFor = (link: string) => `👉 https://l.facebook.com/l.php?u=${link}`;
+
+async function mediaFile(path: string, mime: string, index: number) {
+  const res = await fetch(`/media/${path.split('/').map(encodeURIComponent).join('/')}`, { credentials: 'include' });
+  if (!res.ok) throw new Error(`Could not read a file of the app (HTTP ${res.status})`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const ext = mime.includes('video') ? 'mp4' : (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+  return { b64: btoa(bin), name: `post-${index + 1}.${ext}`, mime };
+}
+
+type FillPlan = { page: { assetId: string }; kind: PostKind; rows: PlanRow[] };
+
+/** Hands bulk plans (one per Page) to the browser extension, which opens Business Suite and fills each. */
+export async function fillBusinessSuite(plans: FillPlan | FillPlan[]) {
+  const list = Array.isArray(plans) ? plans : [plans];
+  const jobs: { assetId: string; kind: PostKind; rows: unknown[] }[] = [];
+  let n = 0;
+  for (const plan of list) {
+    const ready = plan.rows.filter((r) => !r.skip && r.media && r.caption);
+    if (!ready.length) continue;
+    const rows: { caption: string; at: string | null; comment: string | null; media: { b64: string; name: string; mime: string } }[] = [];
+    for (const r of ready) rows.push({ caption: r.caption!, at: r.at ?? null, comment: r.comment ?? null, media: await mediaFile(r.media!.path, r.media!.mime, n++) });
+    jobs.push({ assetId: plan.page.assetId, kind: plan.kind, rows });
+  }
+  if (!jobs.length) throw new Error('Nothing to fill');
+  const requestId = crypto.randomUUID();
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      reject(new Error('The browser extension did not respond. Install or reload it (version 2.2.0 or newer) in this browser, reload this page and try again.'));
+    }, 8000);
+    function onMessage(e: MessageEvent) {
+      if (e.source !== window || e.data?.source !== 'fca-collector' || e.data.requestId !== requestId) return;
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      if (e.data.type === 'fill-meta-started') resolve();
+      else reject(new Error(e.data.error || 'The extension could not start'));
+    }
+    window.addEventListener('message', onMessage);
+    window.postMessage({ source: 'fca-app', type: 'fill-meta', requestId, jobs }, window.location.origin);
+  });
+}

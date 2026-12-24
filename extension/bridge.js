@@ -28,6 +28,14 @@
       return;
     }
 
+    if (msg.type === 'fill-meta' && (msg.job || msg.jobs)) {
+      chrome.runtime.sendMessage({ type: 'fill-meta', jobs: msg.jobs || [msg.job] }, (reply) => {
+        const error = chrome.runtime.lastError?.message || reply?.error;
+        window.postMessage({ source: 'fca-collector', type: error ? 'fill-meta-failed' : 'fill-meta-started', requestId: msg.requestId, error }, window.location.origin);
+      });
+      return;
+    }
+
     if (msg.type === 'start' && msg.job) {
       chrome.runtime.sendMessage({ type: 'start', job: msg.job }, (reply) => {
         const error = chrome.runtime.lastError?.message || reply?.error;

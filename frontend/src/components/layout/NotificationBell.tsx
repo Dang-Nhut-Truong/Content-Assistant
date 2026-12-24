@@ -17,7 +17,7 @@ interface Notice {
   at: string;
 }
 
-type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress';
+type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress' | 'facebook';
 
 /** Query keys to refetch for each kind of change. */
 const QUERY_KEYS: Record<RefreshKey, unknown[][]> = {
@@ -25,6 +25,7 @@ const QUERY_KEYS: Record<RefreshKey, unknown[][]> = {
   'collect-jobs': [['collect-jobs']],
   flow: [['videos', 'auto', 'status']],
   wordpress: [['wordpress']],
+  facebook: [['facebook']],
 };
 
 const SEEN_KEY = 'fca.notices.seenAt';

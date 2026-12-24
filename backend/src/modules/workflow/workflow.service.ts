@@ -4,7 +4,7 @@ import { deriveStatus } from './workflow.status.js';
 
 export interface HistoryEntry {
   postId?: string | null;
-  entityType: 'post' | 'source' | 'translation' | 'video' | 'article' | 'package' | 'template' | 'image' | 'collect_job' | 'wordpress';
+  entityType: 'post' | 'source' | 'translation' | 'video' | 'article' | 'package' | 'template' | 'image' | 'collect_job' | 'wordpress' | 'facebook';
   entityId?: string | null;
   action: string;
   message?: string;

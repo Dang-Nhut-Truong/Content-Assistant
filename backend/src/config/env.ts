@@ -37,6 +37,10 @@ const schema = z.object({
   GEMINI_API_KEY: optionalString,
   GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default('gemini-flash-lite-latest')),
 
+  /** Daily Facebook posting times suggested for photo and video posts (Vietnam time, HH:MM, comma separated). */
+  FB_PHOTO_SLOTS: z.preprocess(emptyToUndefined, z.string().default('03:05,13:05,23:05')),
+  FB_VIDEO_SLOTS: z.preprocess(emptyToUndefined, z.string().default('00:05,08:05,11:05,19:05')),
+
   GOOGLE_FLOW_URL: z.preprocess(emptyToUndefined, z.string().url().default('https://labs.google/fx/tools/flow')),
 });
 
