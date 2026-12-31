@@ -20,7 +20,7 @@ export const withVideoUrl = <T extends { storagePath: string | null }>(v: T) => 
 
 async function assertUniquePostUrl(postUrl: string | null | undefined, exceptId?: string) {
   if (!postUrl) return;
-  const existing = await prisma.contentPost.findUnique({ where: { postUrl }, select: { id: true } });
+  const existing = await prisma.contentPost.findFirst({ where: { postUrl }, select: { id: true } });
   if (existing && existing.id !== exceptId) throw conflict('This Facebook post has already been collected', { postId: existing.id });
 }
 
@@ -34,6 +34,7 @@ export async function listPosts(q: {
   search?: string;
   status?: string;
   sourceId?: string;
+  media?: 'video' | 'novideo' | 'ai' | 'original';
   from?: Date;
   to?: Date;
   ids?: string[];
@@ -46,6 +47,10 @@ export async function listPosts(q: {
     sourceId: q.sourceId,
     id: q.ids ? { in: q.ids } : undefined,
     collectedAt: q.from || q.to ? { gte: q.from, lte: q.to } : undefined,
+    ...(q.media === 'video' ? { videos: { some: { status: 'READY' } } } : {}),
+    ...(q.media === 'novideo' ? { videos: { none: { status: 'READY' } } } : {}),
+    ...(q.media === 'ai' ? { images: { some: { remadeAt: { not: null } } } } : {}),
+    ...(q.media === 'original' ? { images: { none: { remadeAt: { not: null } } } } : {}),
     ...(q.search
       ? {
           OR: [
@@ -63,6 +68,7 @@ export async function listPosts(q: {
       orderBy: { collectedAt: 'desc' },
       skip: q.skip,
       take: q.take,
+      omit: { wpContent: true },
       include: {
         source: { select: { id: true, name: true } },
         images: { orderBy: { position: 'asc' }, take: 1 },
@@ -107,6 +113,7 @@ export async function getPost(id: string) {
     },
   });
   if (!post) throw notFound('Post');
+  const { wpContent, ...rest } = post;
   // Translation settings chosen for the automatic run that collected this post (if any)
   const job = await prisma.collectJob.findFirst({
     where: { postIds: { has: id } },
@@ -114,7 +121,9 @@ export async function getPost(id: string) {
     select: { targetLanguage: true, translator: true, language: true },
   });
   return {
-    ...post,
+    ...rest,
+    /** A translation is saved: Republish works without translating again. */
+    wpSaved: Boolean(post.wpTitle && wpContent),
     collectSettings: job,
     images: post.images.map(withImageUrl),
     videos: post.videos.map(withVideoUrl),
@@ -348,7 +357,7 @@ export async function previewUrl(url: string): Promise<UrlPreview> {
   const parsed = new URL(normalizedUrl);
   const facebook = isFacebookUrl(normalizedUrl);
 
-  const duplicate = await prisma.contentPost.findUnique({ where: { postUrl: normalizedUrl }, select: { id: true, originalCaption: true } });
+  const duplicate = await prisma.contentPost.findFirst({ where: { postUrl: normalizedUrl }, select: { id: true, originalCaption: true } });
 
   let matchedSource: UrlPreview['matchedSource'] = null;
   if (facebook) {

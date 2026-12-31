@@ -29,7 +29,7 @@ export async function findDuplicate(input: {
     } catch {
       /* keep as given */
     }
-    const hit = await prisma.contentPost.findUnique({ where: { postUrl: url }, select: { id: true } });
+    const hit = await prisma.contentPost.findFirst({ where: { postUrl: url }, select: { id: true } });
     if (hit) return { postId: hit.id, reason: 'url' };
   }
   if (input.articleUrl) {

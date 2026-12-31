@@ -16,6 +16,8 @@ export const updateSiteSchema = z.object({
   password: z.string().max(300).optional(),
 });
 
+export const republishSchema = z.object({ siteId: z.string().optional() });
+
 export const retryPublishSchema = z.object({
   siteId: z.string().optional(),
   /** The article as translated by Chrome's translator in the page (from GET /posts/:id/article). */

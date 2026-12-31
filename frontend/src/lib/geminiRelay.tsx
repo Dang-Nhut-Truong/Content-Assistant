@@ -15,7 +15,10 @@ export interface GeminiQueueItem {
   prompt: string;
 }
 
-const EXT_MIN = [2, 7, 0];
+const EXT_MIN = [2, 9, 0];
+
+/** Where the queued images are remade: Google Flow (image mode) or the Gemini web app. */
+export type ImageTool = 'flow' | 'gemini';
 
 export function geminiExtensionOk(): boolean {
   const v = document.documentElement.dataset.fcaCollector;
@@ -37,7 +40,7 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 type Reply = { error?: string; image?: string; text?: string };
 
 /** Talks to the extension: fill Gemini with an image + prompt, or show a message on its panel. */
-export function extFillGemini(payload: { item?: unknown; status?: unknown }): Promise<Reply> {
+export function extFillGemini(payload: { item?: unknown; status?: unknown; tool?: ImageTool }): Promise<Reply> {
   const requestId = crypto.randomUUID();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -55,18 +58,19 @@ export function extFillGemini(payload: { item?: unknown; status?: unknown }): Pr
   });
 }
 
-/** Opens a fresh Gemini chat with this image and its prompt (you press send there). */
-export async function sendToGemini(target: GeminiQueueItem, left: number): Promise<void> {
-  if (!geminiExtensionOk()) throw new Error('Install or update the FCA extension (version 2.7.0 or newer), then reload this page');
+/** Puts this image and its prompt into Flow (image mode) or a fresh Gemini chat: you press send there. */
+export async function sendToGemini(target: GeminiQueueItem, left: number, tool: ImageTool = 'flow'): Promise<void> {
+  if (!geminiExtensionOk()) throw new Error('Install or update the FCA extension (version 2.9.0 or newer), then reload this page');
   const res = await fetch(target.url, { credentials: 'include' });
   if (!res.ok) throw new Error(`Could not read the image (HTTP ${res.status})`);
   const blob = await res.blob();
   const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
   const reply = await extFillGemini({
+    tool,
     item: { itemId: target.id, dataUrl: await blobToDataUrl(blob), name: `image.${ext}`, prompt: target.prompt, left, country: target.country },
   });
   if (reply.error) throw new Error(reply.error);
-  if (reply.image && reply.image !== 'ok') toast.warning('Gemini is open, but the image was not attached: use “Copy image” on the Gemini panel');
+  if (reply.image && reply.image !== 'ok') toast.warning('The image was not attached: use “Copy image” on the panel');
 }
 
 // Images being saved right now: not sent to Gemini again meanwhile
@@ -85,11 +89,11 @@ export function GeminiRelay() {
       void qc.invalidateQueries({ queryKey: ['posts'] });
     };
 
-    const goOn = async (doneId: string) => {
+    const goOn = async (doneId: string, tool: ImageTool) => {
       const queue = await get<GeminiQueueItem[]>('/gemini-queue');
       const rest = queue.filter((i) => i.id !== doneId && !saving.has(i.id));
-      if (rest[0]) await sendToGemini(rest[0], rest.length);
-      else await extFillGemini({ status: { text: '<b>Queue finished.</b> All images are done.', done: true } });
+      if (rest[0]) await sendToGemini(rest[0], rest.length, tool);
+      else await extFillGemini({ tool, status: { text: '<b>Queue finished.</b> All images are done.', done: true } });
     };
 
     const saveResult = async (itemId: string, dataUrl: string) => {
@@ -110,22 +114,23 @@ export function GeminiRelay() {
     const onMsg = (e: MessageEvent) => {
       if (e.source !== window || e.data?.source !== 'fca-collector') return;
       const { type, itemId, dataUrl } = e.data as { type: string; itemId?: string; dataUrl?: string };
+      const tool: ImageTool = e.data.tool === 'gemini' ? 'gemini' : 'flow';
       if (typeof itemId !== 'string') return;
 
       if ((type === 'gemini-next' || type === 'gemini-result') && typeof dataUrl === 'string') {
         // Save, and meanwhile send the next image so you don't wait
         const save = saveResult(itemId, dataUrl).then(
           () => {
-            toast.success('Gemini picture saved');
+            toast.success(tool === 'flow' ? 'Flow picture saved' : 'Gemini picture saved');
             refresh();
           },
           (err) => {
             const msg = `The last picture was NOT saved (${errorMessage(err)}). It stays in the queue.`;
             toast.error(msg);
-            void extFillGemini({ status: { text: msg, error: true } });
+            void extFillGemini({ tool, status: { text: msg, error: true } });
           },
         );
-        void goOn(itemId).catch((err) => toast.error(errorMessage(err)));
+        void goOn(itemId, tool).catch((err) => toast.error(errorMessage(err)));
         void save;
       }
 
@@ -133,7 +138,7 @@ export function GeminiRelay() {
         void post(`/gemini-queue/${itemId}/skip`)
           .then(() => {
             refresh();
-            return goOn(itemId);
+            return goOn(itemId, tool);
           })
           .catch((err) => toast.error(errorMessage(err)));
       }

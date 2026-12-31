@@ -768,6 +768,8 @@ async function makeVideo(run, tabId, next) {
   r = await flowCall(tabId, 'submit');
   if (r?.credits) return { stop: OUT_OF_CREDITS, requeue: true };
   if (!r?.ok) throw new Error(r?.error || 'Could not click Create in Flow');
+  // Never clicked twice (credits): if Flow shows nothing yet, the person may press the arrow; we keep watching
+  if (r.started === false) await step(run, tabId, 'Flow has not shown the new video yet: if nothing is being made, press the arrow yourself (once)…');
   // Remember this post's project: Retry looks there first
   const here = await flowCall(tabId, 'state').catch(() => null);
   if (here?.inProject) await videoApi(run, `videos/${next.videoId}/flow`, { url: here.url }).catch((err) => {
@@ -832,17 +834,21 @@ async function runVideos(run, { ownWindow = false } = {}) {
     // The account of the run: the one of your last Flow tab, fixed now (opening an older project of
     // another account for Retry must not switch the account used for new videos)
     run.flowHome = await flowHome();
-    if (ownWindow) {
-      // Next to the collection: its own window, so both pages stay visible and keep working
-      const win = await chrome.windows.create({ url: run.flowHome, focused: true, state: 'normal', width: 1280, height: 900 });
-      tabId = win.tabs[0].id;
-    } else {
-      const tab = await chrome.tabs.create({ url: run.flowHome, active: true });
-      tabId = tab.id;
-    }
-    await markOwnFlowTab(tabId);
-    await loadUrl(tabId);
-    await sleep(between(3500, 5000));
+    const openTab = async () => {
+      if (ownWindow) {
+        // Next to the collection: its own window, so both pages stay visible and keep working
+        const win = await chrome.windows.create({ url: run.flowHome, focused: true, state: 'normal', width: 1280, height: 900 });
+        tabId = win.tabs[0].id;
+      } else {
+        const tab = await chrome.tabs.create({ url: run.flowHome, active: true });
+        tabId = tab.id;
+      }
+      await markOwnFlowTab(tabId);
+      await loadUrl(tabId);
+      await sleep(between(3500, 5000));
+    };
+    await openTab();
+    let reopened = 0;
 
     await step(run, tabId, `Opening Google Flow (account ${(run.flowHome.match(/\/u\/(\d+)\//) || [])[1] ?? 'default'})…`);
     const st = await flowCall(tabId, 'state');
@@ -874,6 +880,17 @@ async function runVideos(run, { ownWindow = false } = {}) {
       } catch (err) {
         if (err instanceof StopError) throw err;
         const message = String(err?.message || err).slice(0, 900);
+        // The Flow tab was closed (or reloaded away): not the video's fault. Put it back in the queue
+        // and go on in a new Flow tab
+        const tabGone = /No tab with id|Frame with ID \d+ was removed|Could not reach the Google Flow tab|tab was closed/i.test(message) || !(await chrome.tabs.get(tabId).catch(() => null));
+        if (tabGone && reopened < 5) {
+          reopened++;
+          console.warn('[FCA] Flow tab gone, reopening', message);
+          await videoApi(run, `videos/${next.videoId}/failed`, { error: 'The Flow tab was closed', requeue: true, keepFlow: true }).catch(() => {});
+          await openTab();
+          await step(run, tabId, 'The Flow tab was closed: opened it again, going on…');
+          continue;
+        }
         console.warn('[FCA] video failed', next.videoId, err);
         await videoApi(run, `videos/${next.videoId}/failed`, { error: message }).catch(() => {});
         if (++errorsInARow >= 3) {
@@ -1048,17 +1065,114 @@ async function geminiAppTab() {
   return geminiAppTabId;
 }
 
-const fromApp = (sender) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(sender?.tab?.url || sender?.url || '');
-const fromGemini = (sender) => (sender?.tab?.url || '').startsWith(`${GEMINI_ORIGIN}/`);
+// ─── Image queue on Google Flow (image mode): the extension fills, YOU press the arrow ──────────
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+async function flowImageTabIfOpen() {
+  const tabs = await chrome.tabs.query({ url: ['https://flow.google.com/*', 'https://labs.google/*'] });
+  return (tabs.find((t) => /\/project\//.test(t.url || '') && t.active) || tabs.find((t) => /\/project\//.test(t.url || '')))?.id ?? null;
+}
+
+/** A Flow project tab: the open one (keeps its /u/N account), or a new project. */
+async function flowImageTab() {
+  let id = await flowImageTabIfOpen();
+  if (!id) {
+    const tabs = await chrome.tabs.query({ url: ['https://flow.google.com/*', 'https://labs.google/*'] });
+    const account = /^https:\/\/flow\.google\.com\/(u\/\d+\/)/.exec(tabs[0]?.url || '')?.[1] || '';
+    const tab = tabs[0] ? await chrome.tabs.update(tabs[0].id, { url: `https://flow.google.com/${account}` }) : await chrome.tabs.create({ url: 'https://flow.google.com/', active: true });
+    await loadUrl(tab.id);
+    await sleep(2500);
+    const st = await flowCall(tab.id, 'state');
+    if (st?.loggedOut) throw new Error('Log in to Google Flow in this browser first');
+    if (!st?.inProject) await flowCall(tab.id, 'newProject');
+    for (let i = 0; i < 20; i++) {
+      await sleep(1000);
+      if ((await flowCall(tab.id, 'state').catch(() => null))?.inProject) break;
+    }
+    id = tab.id;
+  }
+  const tab = await chrome.tabs.update(id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  return id;
+}
+
+/** Puts one queued image + its prompt into Flow (image mode, x1) and shows the panel. Never presses Create. */
+async function fillFlowImage(item) {
+  const id = await flowImageTab();
+  await geminiCall(id, 'status', { text: 'Filling Flow…', done: true });
+  const problems = [];
+  const mode = await flowCall(id, 'setMode', { mode: 'image' });
+  if (!mode?.ok) problems.push(`Image mode: ${mode?.error || 'not set'}. Choose “Hình ảnh” x1 yourself.`);
+  const say = (text) => geminiCall(id, 'status', { text, done: true }).catch(() => {});
+  // Flow keeps the last picture in the prompt bar: take it out, or the new one is never added
+  const cleared = await flowCall(id, 'clearPromptImages').catch(() => null);
+  if (cleared && !cleared.ok) problems.push('The previous image is still in the prompt: remove it (x), then add the new one with the + of the prompt box.');
+  await catchFilePicker(id);
+  const mime = /data:([^;]+)/.exec(item.dataUrl)?.[1] || 'image/png';
+  const b64 = item.dataUrl.split(',')[1];
+  // Best: paste the picture straight into the prompt (no need to find it in the project grid)
+  await say('Attaching the image to the prompt…');
+  const pasted = await flowCall(id, 'pasteImage', { b64, name: item.name, mime }).catch(() => null);
+  const upload = () => flowCall(id, 'uploadImage', { b64, name: item.name, mime });
+  let up = pasted?.ok ? { ok: true, attached: true } : pasted?.uploaded ? { ok: true } : null;
+  if (!up) {
+    await say('Uploading the image…');
+    up = await upload();
+  }
+  if (!up?.ok && !up?.refused) {
+    // Image mode may not offer the upload: upload in video mode (it works there), then back to image mode
+    await say('Uploading again (through video mode)…');
+    await flowCall(id, 'setMode', { mode: 'video' }).catch(() => null);
+    await sleep(800);
+    await catchFilePicker(id);
+    const again = await upload();
+    await flowCall(id, 'setMode', { mode: 'image' }).catch(() => null);
+    await sleep(800);
+    if (again?.ok || again?.refused) up = again;
+  }
+  await say('Typing the prompt…');
+  if (up?.refused) problems.push(`Flow refused the image: ${up.error}. Press Skip.`);
+  else if (!up?.ok) problems.push(`The image was not uploaded (${up?.error || 'unknown'}): press Copy image, then Ctrl+V in the prompt box.`);
+  await sleep(1200);
+  let p = await flowCall(id, 'setPrompt', { text: item.prompt });
+  if (up?.ok && !up.attached) {
+    const add = await flowCall(id, 'addToPrompt', { name: item.name });
+    if (!add?.ok) problems.push('The image was not added to the prompt: add it with the + of the prompt box.');
+    await sleep(800);
+    p = await flowCall(id, 'setPrompt', { text: item.prompt });
+  }
+  if (up?.attached && !(await flowCall(id, 'promptHasImage').catch(() => true))) problems.push('The image fell out of the prompt: press Copy image, then Ctrl+V in the prompt box.');
+  if (!p?.ok) problems.push('The prompt was not typed: copy it from the app.');
+  await sleep(1500); // let the uploaded picture settle before remembering what is on the page
+  return geminiCall(id, 'flowReady', { itemId: item.itemId, dataUrl: item.dataUrl, name: item.name, left: item.left, country: item.country, problems });
+}
+
+let lastImageTool = null;
+async function imageTool() {
+  if (!lastImageTool) lastImageTool = (await chrome.storage.session.get('imageTool')).imageTool || 'flow';
+  return lastImageTool;
+}
+function setImageTool(tool) {
+  lastImageTool = tool;
+  chrome.storage.session.set({ imageTool: tool }).catch(() => {});
+}
+
+const fromApp = (sender) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(sender?.tab?.url || sender?.url || '');
+const fromGemini = (sender) => /^https:\/\/(gemini\.google\.com|flow\.google\.com|labs\.google)\//.test(sender?.tab?.url || '');
+
+function handleGeminiMsg(msg, sender, sendResponse) {
   // From the app (bridge.js): put this image + prompt into Gemini, or show a message there
   if (msg?.type === 'fill-gemini' && fromApp(sender)) {
+    // Which tool: as asked; otherwise the one the queue was last run on (Flow by default)
+    if (msg.tool === 'flow' || msg.tool === 'gemini') setImageTool(msg.tool);
+    else {
+      imageTool().then((tool) => handleGeminiMsg({ ...msg, tool }, sender, sendResponse));
+      return true;
+    }
     geminiAppTabId = sender.tab?.id ?? geminiAppTabId;
     if (geminiAppTabId) chrome.storage.session.set({ geminiAppTabId }).catch(() => {});
     const item = msg.item;
     if (msg.status) {
-      geminiTabIfOpen()
+      (msg.tool === 'flow' ? flowImageTabIfOpen() : geminiTabIfOpen())
         .then((id) => (id ? geminiCall(id, 'status', msg.status) : null))
         .then(() => sendResponse({ ok: true }), (err) => sendResponse({ error: String(err?.message || err) }));
       return true;
@@ -1067,11 +1181,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ error: 'Invalid Gemini request' });
       return false;
     }
-    (async () => {
-      const tabId = await geminiTab();
-      await sleep(1500);
-      return geminiCall(tabId, 'fill', item);
-    })().then(
+    (msg.tool === 'flow'
+      ? fillFlowImage(item)
+      : (async () => {
+          const tabId = await geminiTab();
+          await sleep(1500);
+          return geminiCall(tabId, 'fill', item);
+        })()).then(
       (r) => sendResponse(r?.ok ? { ok: true, ...r } : { error: r?.error || 'Gemini was not filled' }),
       (err) => sendResponse({ error: String(err?.message || err) }),
     );
@@ -1087,7 +1203,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ error: 'Bad picture address' });
       return false;
     }
-    if (url.protocol !== 'https:' || !/(\.googleusercontent\.com|\.google\.com|\.gstatic\.com)$/.test(url.hostname)) {
+    if (url.protocol !== 'https:' || !/(\.googleusercontent\.com|\.google\.com|\.gstatic\.com|storage\.googleapis\.com|(^|\.)labs\.google)$/.test(url.hostname)) {
       sendResponse({ error: 'Unexpected picture address' });
       return false;
     }
@@ -1104,6 +1220,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // From the Gemini panel (your click): hand the picture, or a skip, to the app tab
   if (['gemini-save', 'gemini-next', 'gemini-skip', 'gemini-saveall'].includes(msg?.type) && fromGemini(sender)) {
+    setImageTool(/^https:\/\/gemini\./.test(sender.tab?.url || '') ? 'gemini' : 'flow');
     if ((msg.type === 'gemini-save' || msg.type === 'gemini-next') && !/^data:image\//.test(msg.dataUrl || '')) {
       sendResponse({ error: 'Not a picture' });
       return false;
@@ -1111,10 +1228,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     geminiAppTab()
       .then((appTab) => {
         if (!appTab) throw new Error('none');
-        return chrome.tabs.sendMessage(appTab, { type: msg.type === 'gemini-save' ? 'gemini-result' : msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl });
+        return chrome.tabs.sendMessage(appTab, { type: msg.type === 'gemini-save' ? 'gemini-result' : msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl, tool: msg.tool === 'flow' ? 'flow' : 'gemini' });
       })
       .then(() => sendResponse({ ok: true }), () => sendResponse({ error: 'The app is not open: open it (localhost:5173) in this browser and keep it open' }));
     return true;
   }
   return false;
-});
+}
+chrome.runtime.onMessage.addListener(handleGeminiMsg);

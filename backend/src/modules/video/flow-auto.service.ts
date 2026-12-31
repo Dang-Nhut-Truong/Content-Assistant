@@ -278,11 +278,11 @@ async function clearQueueOf(postId: string, keepId: string) {
 }
 
 /** Flow refused or failed the video. requeue = not the video's fault (e.g. out of credits). */
-export async function extVideoFailed(run: { id: string }, videoId: string, input: { error: string; requeue?: boolean }) {
+export async function extVideoFailed(run: { id: string }, videoId: string, input: { error: string; requeue?: boolean; keepFlow?: boolean }) {
   const video = await runVideo(run, videoId);
   if (input.requeue) {
     // Requeued (e.g. out of credits): no video was made in that Flow project
-    await prisma.generatedVideo.update({ where: { id: videoId }, data: { status: 'PENDING', runId: null, startedAt: null, flowUrl: null } });
+    await prisma.generatedVideo.update({ where: { id: videoId }, data: { status: 'PENDING', runId: null, startedAt: null, ...(input.keepFlow ? {} : { flowUrl: null }) } });
   } else {
     await prisma.generatedVideo.update({ where: { id: videoId }, data: { status: 'FAILED', error: input.error.slice(0, 1900) } });
     await prisma.videoRun.update({ where: { id: run.id }, data: { failed: { increment: 1 } } });

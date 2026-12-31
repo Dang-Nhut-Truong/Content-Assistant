@@ -47,7 +47,7 @@ export async function getSource(id: string) {
 }
 
 async function assertUniqueUrl(url: string, exceptId?: string) {
-  const existing = await prisma.source.findUnique({ where: { url } });
+  const existing = await prisma.source.findFirst({ where: { url } });
   if (existing && existing.id !== exceptId) throw conflict(`This Facebook Page is already added as "${existing.name}"`);
 }
 

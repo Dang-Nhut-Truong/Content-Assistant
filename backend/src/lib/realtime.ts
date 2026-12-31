@@ -3,6 +3,8 @@ import type { Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { env } from '../config/env.js';
 import { readSession, SESSION_COOKIE } from '../middleware/auth.js';
+import { prisma } from './prisma.js';
+import { currentWorkspace } from './workspace.js';
 
 /**
  * Real-time messages to the open app pages (socket.io): notices (shown as toasts and in the bell) and
@@ -27,9 +29,11 @@ export interface Notice {
 export type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress' | 'facebook' | 'gemini-queue';
 
 const ROOM = 'app';
+/** Each workspace has its own room: an account only hears about its own data. */
+const roomOf = (ws: string | undefined) => (ws ? `ws:${ws}` : ROOM);
 const KEEP = 50;
 let io: Server | null = null;
-const recent: Notice[] = [];
+const recent: (Notice & { ws?: string })[] = [];
 
 function cookieValue(header: string | undefined, name: string) {
   for (const part of (header ?? '').split(';')) {
@@ -45,31 +49,35 @@ export function initRealtime(server: HttpServer) {
     cors: { origin: env.CORS_ORIGINS.split(',').map((o) => o.trim()), credentials: true },
     serveClient: false,
   });
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const user = readSession(cookieValue(socket.handshake.headers.cookie, SESSION_COOKIE));
     if (!user) return next(new Error('unauthorized'));
+    if (!user.workspaceId) user.workspaceId = (await prisma.user.findUnique({ where: { id: user.id }, select: { workspaceId: true } }))?.workspaceId ?? '';
     socket.data.user = user;
     next();
   });
   io.on('connection', (socket) => {
     void socket.join(ROOM);
+    if (socket.data.user?.workspaceId) void socket.join(roomOf(socket.data.user.workspaceId));
   });
   return io;
 }
 
 export function notify(input: Omit<Notice, 'id' | 'at'>) {
   const notice: Notice = { ...input, id: randomUUID(), at: new Date().toISOString() };
-  recent.unshift(notice);
-  recent.length = Math.min(recent.length, KEEP);
-  io?.to(ROOM).emit('notice', notice);
+  const ws = currentWorkspace();
+  recent.unshift({ ...notice, ws });
+  recent.length = Math.min(recent.length, KEEP * 4);
+  io?.to(roomOf(ws)).emit('notice', notice);
   return notice;
 }
 
 export function refresh(...keys: RefreshKey[]) {
-  io?.to(ROOM).emit('refresh', keys);
+  io?.to(roomOf(currentWorkspace())).emit('refresh', keys);
 }
 
 /** The latest notices (newest first), for the bell when a page opens. */
 export function recentNotices() {
-  return recent;
+  const ws = currentWorkspace();
+  return recent.filter((n) => !n.ws || !ws || n.ws === ws).slice(0, KEEP).map(({ ws: _ws, ...n }) => n);
 }

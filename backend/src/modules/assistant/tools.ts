@@ -275,7 +275,7 @@ async function proposeCollect(a: Record<string, unknown>): Promise<ToolResult> {
   if (!pageUrl) return { result: { error: 'Which Facebook Page? Ask for its URL or a source name.' } };
   if (!isFacebookUrl(pageUrl)) return { result: { error: 'That is not a Facebook Page URL.' } };
   pageUrl = facebookPageRoot(pageUrl);
-  if (!pageName) pageName = (await prisma.source.findUnique({ where: { url: pageUrl }, select: { name: true } }))?.name ?? null;
+  if (!pageName) pageName = (await prisma.source.findFirst({ where: { url: pageUrl }, select: { name: true } }))?.name ?? null;
   const count = num(a.count, 10, 500);
   return {
     result: { proposed: true, note: 'Shown to the user as a card with a Start button. Nothing runs until they click it.' },

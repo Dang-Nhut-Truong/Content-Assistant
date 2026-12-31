@@ -16,7 +16,7 @@ import { errorMessage, get, post } from '@/services/api';
 import type { Paged, PostListItem, Source } from '@/types';
 
 export function PostsPage() {
-  const [f, setF] = useUrlState({ search: '', sourceId: '', day: '', page: '1', picked: '' });
+  const [f, setF] = useUrlState({ search: '', sourceId: '', media: '', day: '', page: '1', picked: '' });
   // Posts picked by the Assistant: only those, selected
   const pickedIds = useMemo<string[] | null>(() => {
     if (!f.picked) return null;
@@ -33,6 +33,7 @@ export function PostsPage() {
       get<Paged<PostListItem>>('/posts', {
         search: f.search || undefined,
         sourceId: f.sourceId || undefined,
+        media: f.media || undefined,
         // The chosen day, from 00:00 to 23:59 on this computer's clock
         from: f.day ? new Date(`${f.day}T00:00:00`).toISOString() : undefined,
         to: f.day ? new Date(`${f.day}T23:59:59.999`).toISOString() : undefined,
@@ -43,7 +44,7 @@ export function PostsPage() {
     // Captions are being translated in the background: refresh until they are done
     refetchInterval: (q) => (q.state.data?.items.some((p) => p.captionStatus === 'PENDING' || p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED') ? 3000 : false),
   });
-  const filtered = Boolean(f.search || f.sourceId || f.day);
+  const filtered = Boolean(f.search || f.sourceId || f.media || f.day);
 
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -53,7 +54,7 @@ export function PostsPage() {
   const queueGemini = async (postIds: string[]) => {
     try {
       const r = await post<{ queued: number }>('/gemini-queue', { postIds });
-      toast.success(r.queued ? `${r.queued} image(s) added to the Gemini queue` : 'No image to add (already remade?)');
+      toast.success(r.queued ? `${r.queued} image(s) added to the Image queue` : 'No image to add (already remade?)');
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -152,6 +153,13 @@ export function PostsPage() {
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
+          <select className="field w-auto" value={f.media} onChange={(e) => setF({ media: e.target.value })} aria-label="Media" title="Filter by picture or video">
+            <option value="">All media</option>
+            <option value="video">With video</option>
+            <option value="novideo">No video yet</option>
+            <option value="ai">AI image (remade)</option>
+            <option value="original">Original image only</option>
+          </select>
           <div className="flex items-center gap-1.5 text-sm text-slate-500">
             <input type="date" className="field w-auto" value={f.day} max={todayLocal()} onChange={(e) => setF({ day: e.target.value })} aria-label="Collected on" title="Show only the posts collected on this day" />
             {f.day && (
@@ -161,7 +169,7 @@ export function PostsPage() {
             )}
           </div>
           {filtered && (
-            <Button variant="ghost" size="sm" onClick={() => setF({ search: '', sourceId: '', day: '' })}>
+            <Button variant="ghost" size="sm" onClick={() => setF({ search: '', sourceId: '', media: '', day: '' })}>
               Clear filters
             </Button>
           )}
@@ -175,8 +183,8 @@ export function PostsPage() {
             <Button size="sm" icon={<CalendarClock className="size-3.5" />} disabled={busy} onClick={() => setFbOpen(true)} title="Fill Meta Business Suite's bulk tool of a Page with these posts; you post them there">
               Fill Business Suite
             </Button>
-            <Button size="sm" variant="secondary" icon={<Sparkles className="size-3.5" />} disabled={busy} onClick={() => void queueGemini([...selected])} title="Put the images of these posts in the Gemini queue">
-              Queue for Gemini
+            <Button size="sm" variant="secondary" icon={<Sparkles className="size-3.5" />} disabled={busy} onClick={() => void queueGemini([...selected])} title="Put the images of these posts in the Image queue">
+              Queue images
             </Button>
             <Button size="sm" variant="secondary" icon={<CircleStop className="size-3.5" />} disabled={busy} onClick={() => stop([...selected])}>
               Stop translating &amp; publishing

@@ -34,6 +34,9 @@ export interface User {
   email: string;
   name: string;
   role: 'ADMIN' | 'EDITOR';
+  workspaceId: string;
+  /** The account space: each one has its own data */
+  workspaceName?: string;
 }
 
 export interface Source {
@@ -258,6 +261,9 @@ export interface PostDetail {
   wpStatus: WpStatus | null;
   wpLink: string | null;
   wpError: string | null;
+  /** Title of the saved translation (Republish publishes it again without translating). */
+  wpTitle: string | null;
+  wpSaved: boolean;
   createdAt: string;
   updatedAt: string;
   images: ContentImage[];

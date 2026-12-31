@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js';
+import { requireWorkspace } from '../../lib/workspace.js';
 import { prisma } from '../../lib/prisma.js';
 import { refresh } from '../../lib/realtime.js';
 import { badRequest, conflict, notFound } from '../../utils/http-error.js';
@@ -32,7 +33,7 @@ const slotKey = (kind: Kind) => `facebook.slots.${kind}`;
 
 /** The daily posting times of a kind: as saved in the app, else the .env defaults. */
 async function slots(kind: Kind) {
-  const saved = await prisma.appSetting.findUnique({ where: { key: slotKey(kind) } });
+  const saved = await prisma.appSetting.findFirst({ where: { key: slotKey(kind) } });
   return parseSlots(saved?.value ?? (kind === 'video' ? env.FB_VIDEO_SLOTS : env.FB_PHOTO_SLOTS));
 }
 const fmtSlot = (t: { h: number; m: number }) => `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}`;
@@ -56,7 +57,7 @@ export function commentText(link: string, kind: Kind = 'photo'): string {
 export async function saveSlots(input: { kind: Kind; slots: string[] }) {
   const value = [...new Set(parseSlots(input.slots.join(',')).map(fmtSlot))].join(',');
   if (!value) throw badRequest('Give at least one time (HH:MM)');
-  await prisma.appSetting.upsert({ where: { key: slotKey(input.kind) }, create: { key: slotKey(input.kind), value }, update: { value } });
+  await prisma.appSetting.upsert({ where: { workspaceId_key: { workspaceId: requireWorkspace(), key: slotKey(input.kind) } }, create: { key: slotKey(input.kind), value }, update: { value } });
   refresh('facebook');
   return status();
 }
@@ -66,7 +67,7 @@ export async function saveSlots(input: { kind: Kind; slots: string[] }) {
 export const listPages = () => prisma.facebookPage.findMany({ orderBy: [{ account: 'asc' }, { name: 'asc' }] });
 
 export async function createPage(input: { name: string; assetId: string; account?: string | null }) {
-  if (await prisma.facebookPage.findUnique({ where: { assetId: input.assetId } })) throw conflict('This Page is already in the list');
+  if (await prisma.facebookPage.findFirst({ where: { assetId: input.assetId } })) throw conflict('This Page is already in the list');
   const page = await prisma.facebookPage.create({ data: { name: input.name, assetId: input.assetId, account: input.account || null } });
   refresh('facebook');
   return page;

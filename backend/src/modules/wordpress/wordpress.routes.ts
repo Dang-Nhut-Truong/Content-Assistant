@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { body, idParam, query } from '../../middleware/validate.js';
 import { pageResult, paginate } from '../../utils/pagination.js';
-import { listPublicationsSchema, retryPublishSchema, siteSchema, updateSiteSchema } from './wordpress.schema.js';
+import { listPublicationsSchema, republishSchema, retryPublishSchema, siteSchema, updateSiteSchema } from './wordpress.schema.js';
 import * as service from './wordpress.service.js';
 
 export const wordpressRouter = Router();
@@ -20,6 +20,7 @@ wordpressRouter.get('/sites/:id/categories', async (req, res) => res.json(await 
 /** The post's news article as plain text, for translating it in the browser. */
 wordpressRouter.get('/posts/:id/article', async (req, res) => res.json(await service.prepareArticle(idParam(req))));
 
+wordpressRouter.post('/posts/:id/republish', async (req, res) => res.status(202).json(await service.republishSaved(idParam(req), body(req, republishSchema), req.user?.id)));
 wordpressRouter.post('/posts/:id/publish', async (req, res) => res.status(202).json(await service.retryPublish(idParam(req), body(req, retryPublishSchema), req.user?.id)));
 
 wordpressRouter.get('/publications', async (req, res) => {

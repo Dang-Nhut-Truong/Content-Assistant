@@ -2,7 +2,10 @@
 // prompt) and shows a small panel: YOU press Gemini's send button. When the picture is made, the
 // panel's "Save to app" button (your click) sends that picture back to your local app.
 (() => {
-  if (window.__fcaGemini) return;
+  // Already here from this version: keep it. From an older version (extension reloaded): replace it.
+  const VERSION = chrome.runtime.getManifest().version;
+  if (window.__fcaGemini?.v === VERSION) return;
+  document.getElementById('fca-gemini-panel')?.remove();
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) => {
@@ -90,8 +93,42 @@
     return (ed.innerText || '').includes(text.slice(0, 30)) ? 'ok' : 'not typed';
   }
 
+  // 'gemini' (gemini.google.com) or 'flow' (Google Flow, image mode: flow.js fills it)
+  let site = /flow\.google\.com|labs\.google/.test(location.host) ? 'flow' : 'gemini';
+  const siteName = () => (site === 'flow' ? 'Flow' : 'Gemini');
+  let baseline = new Set(); // Flow: pictures already on the page when the image was filled
+
+  const srcOf = (img) => img.currentSrc || img.src;
+  const bigImg = (img) => img.complete && img.naturalWidth >= 256 && img.getBoundingClientRect().width >= 80;
+
+  /** Flow: the new picture on the page since the image was filled (not the uploaded one). */
+  function flowResults() {
+    return [...document.images].filter((img) => bigImg(img) && !baseline.has(srcOf(img)) && !img.dataset.fcaUpload && !img.closest('#fca-gemini-panel') && !/^data:image\/svg/.test(srcOf(img)));
+  }
+  function flowResult() {
+    return flowResults()[0] || null;
+  }
+
+  /** How different two pictures look (0 = the same picture), on a small grey thumbnail. */
+  async function pictureDiff(a, b) {
+    const load = (src) => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; });
+    const grey = (img) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 32;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, 32, 32);
+      const d = g.getImageData(0, 0, 32, 32).data;
+      const out = [];
+      for (let i = 0; i < d.length; i += 4) out.push(0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]);
+      return out;
+    };
+    const [x, y] = [grey(await load(a)), grey(await load(b))];
+    return x.reduce((s, v, i) => s + Math.abs(v - y[i]), 0) / x.length;
+  }
+
   /** The newest picture Gemini made (not the one you sent). */
   function resultImage() {
+    if (site === 'flow') return flowResult();
     const big = (img) => img.complete && img.naturalWidth >= 256 && img.getBoundingClientRect().width >= 120;
     const inResponse = [...document.querySelectorAll('model-response img, generated-image img, single-image img, [class*="model-response"] img, [class*="response-container"] img')]
       .filter((img) => big(img) && !img.closest('user-query, [class*="user-query"]'));
@@ -138,14 +175,14 @@
       'position:fixed;right:16px;top:76px;z-index:2147483647;width:300px;background:#fff;color:#0f172a;border:2px solid #4f46e5;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);font:13px/1.4 system-ui,sans-serif;padding:12px';
     el.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <b>FCA · Gemini queue</b>
-        <button data-x style="border:0;background:none;cursor:pointer;font-size:16px;color:#64748b">×</button>
+        <b data-title>FCA · image queue</b>
+        <button data-x style="color:#64748b;border:0;background:none;cursor:pointer;font-size:16px;color:#64748b">×</button>
       </div>
       <div data-text style="margin-bottom:8px"></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button data-next style="flex:1;background:#4f46e5;color:#fff;border:0;border-radius:8px;padding:8px;cursor:pointer;font-weight:600">Save &amp; next ➜</button>
-        <button data-copy style="background:#e2e8f0;border:0;border-radius:8px;padding:8px;cursor:pointer">Copy image</button>
-        <button data-skip style="background:#e2e8f0;border:0;border-radius:8px;padding:8px;cursor:pointer">Skip</button>
+        <button data-copy style="color:#0f172a;background:#e2e8f0;border:0;border-radius:8px;padding:8px;cursor:pointer">Copy image</button>
+        <button data-skip style="color:#0f172a;background:#e2e8f0;border:0;border-radius:8px;padding:8px;cursor:pointer">Skip</button>
       </div>`;
     document.body.appendChild(el);
     el.querySelector('[data-x]').onclick = () => el.remove();
@@ -154,7 +191,7 @@
     el.querySelector('[data-skip]').onclick = () => {
       if (!current) return;
       say('Skipping…');
-      chrome.runtime.sendMessage({ type: 'gemini-skip', itemId: current.itemId }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'gemini-skip', itemId: current.itemId, tool: site }).catch(() => {});
     };
     return el;
   }
@@ -163,6 +200,7 @@
     const el = panel();
     const t = el.querySelector('[data-text]');
     t.innerHTML = html;
+    el.querySelector('[data-title]').textContent = `FCA · ${siteName()} queue`;
     t.style.color = error ? '#b91c1c' : '#0f172a';
     for (const b of el.querySelectorAll('[data-next],[data-copy],[data-skip]')) b.style.display = buttons ? '' : 'none';
   }
@@ -171,11 +209,25 @@
   async function next() {
     if (!current) return;
     const img = resultImage();
-    if (!img) return say('No new picture found yet. Wait until Gemini has made it, then press Save &amp; next again.', { error: true });
+    if (!img) return say(`No new picture found yet. Wait until ${siteName()} has made it, then press Save &amp; next again.`, { error: true });
     say('Saving this picture, loading the next image…');
     try {
-      const dataUrl = await readResult(img);
-      const res = await chrome.runtime.sendMessage({ type: 'gemini-next', itemId: current.itemId, dataUrl });
+      let dataUrl = null;
+      if (site === 'flow') {
+        // Never save the uploaded original: it also shows up as a new picture in the project
+        for (const cand of flowResults()) {
+          const data = await readResult(cand);
+          const diff = await pictureDiff(data, current.dataUrl).catch(() => 99);
+          if (diff < 6) {
+            cand.dataset.fcaUpload = current.name || 'original';
+            continue;
+          }
+          dataUrl = data;
+          break;
+        }
+        if (!dataUrl) return say('The only new picture is the original you sent. Wait until Flow has made the new one, then press Save &amp; next again.', { error: true });
+      } else dataUrl = await readResult(img);
+      const res = await chrome.runtime.sendMessage({ type: 'gemini-next', itemId: current.itemId, dataUrl, tool: site });
       if (res?.error) throw new Error(res.error);
     } catch (err) {
       say(`Not saved: ${err?.message || err}`, { error: true });
@@ -197,13 +249,14 @@
         blob = await new Promise((r) => c.toBlob(r, 'image/png'));
       }
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      say('Image copied: click in Gemini\'s box and press Ctrl+V, then send ➤.');
+      say(`Image copied: click in ${siteName()}'s prompt box and press Ctrl+V, then send ➤.`);
     } catch (err) {
       say(`Could not copy: ${err?.message || err}`, { error: true });
     }
   }
 
   window.__fcaGemini = {
+    v: VERSION,
     /** Fills a fresh chat with the image and the prompt. Never presses send. */
     async fill({ itemId, dataUrl, name, prompt, left, country }) {
       current = { itemId, dataUrl, name, left, country };
@@ -226,6 +279,19 @@
         );
       }
       return { ok: true, image, text };
+    },
+    /** Flow: flow.js has put the image + prompt in; show the panel and remember what is on the page. */
+    flowReady({ itemId, dataUrl, name, left, country, problems }) {
+      site = 'flow';
+      current = { itemId, dataUrl, name, left, country };
+      baseline = new Set([...document.images].map(srcOf));
+      const info = `${left > 1 ? `${left} left · ` : ''}${country}`;
+      if (problems?.length) {
+        say(`<b>${info}</b><br>${problems.join('<br>')}<br>Fix it by hand (Copy image, or copy the prompt from the app), press the arrow ➜, then <b>Save &amp; next ➜</b>.`, { error: true });
+      } else {
+        say(`<b>Ready (${info}).</b><br>1. Press Flow's arrow ➜ (Bắt đầu tạo)<br>2. When the picture is made, press <b>Save &amp; next ➜</b>.`);
+      }
+      return { ok: true };
     },
     status({ text, error, done }) {
       say(text, { buttons: !done, error });

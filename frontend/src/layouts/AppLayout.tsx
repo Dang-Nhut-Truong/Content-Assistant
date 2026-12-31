@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from 'react-router';
 import { LogOut, Menu } from 'lucide-react';
 import { NotificationBell } from '@/components/layout/NotificationBell';
 import { Sidebar } from '@/components/layout/Sidebar';
-import { Button, Spinner } from '@/components/ui';
+import { Spinner } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { GeminiRelay } from '@/lib/geminiRelay';
 
@@ -26,18 +26,20 @@ export function AppLayout() {
           </button>
           <div className="flex-1" />
           <NotificationBell />
-          <div className="hidden items-center gap-2 border-l border-slate-200 pl-3 sm:flex">
-            <div className="flex size-8 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-600">
-              {user.name.slice(0, 2).toUpperCase()}
-            </div>
-            <div className="text-sm leading-tight">
-              <div className="font-medium text-slate-800">{user.name}</div>
-              <div className="text-xs text-slate-500">{user.email}</div>
-            </div>
+          <div className="flex items-center gap-1 border-l border-slate-200 pl-3">
+            <span className="text-sm font-medium text-slate-700" title={user.workspaceName ? `${user.name} · ${user.workspaceName}` : user.name}>
+              {user.email}
+            </span>
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut className="size-4" />
+            </button>
           </div>
-          <Button variant="ghost" size="sm" onClick={logout} icon={<LogOut className="size-4" />} aria-label="Sign out">
-            <span className="hidden sm:inline">Sign out</span>
-          </Button>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
           <Outlet />

@@ -283,6 +283,15 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
     onSuccess: () => { toast.success('Publishing started'); onChange(); },
     onError: (err) => toast.error(errorMessage(err)),
   });
+  const republish = useMutation({
+    mutationFn: () => apiPost(`/wordpress/posts/${post.id}/republish`, {}),
+    onSuccess: () => { toast.success('Republishing from the saved text'); onChange(); },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const askRepublish = () => {
+    if (post.wpStatus === 'PUBLISHED' && !window.confirm('This makes a NEW post on WordPress with the saved text. Republish?')) return;
+    republish.mutate();
+  };
   const stop = useMutation({
     mutationFn: () => apiPost('/posts/stop', { ids: [post.id] }),
     onSuccess: () => { toast.success('Stopped'); onChange(); },
@@ -327,6 +336,14 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
               {post.wpStatus === 'FAILED' ? 'Retry' : 'Translate & publish'}
             </Button>
             {progress && <span className="flex items-center gap-1.5 text-slate-500"><Loader2 className="size-3.5 animate-spin" /> {progress}</span>}
+          </div>
+        )}
+        {post.wpSaved && post.wpStatus !== 'PENDING' && post.wpStatus !== 'QUEUED' && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-slate-500">
+            <span className="min-w-0 flex-1 truncate" title={post.wpTitle ?? ''}>Saved translation: <b className="text-slate-700">{post.wpTitle}</b></span>
+            <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={republish.isPending} onClick={askRepublish}>
+              Republish
+            </Button>
           </div>
         )}
       </CardBody>

@@ -45,20 +45,22 @@ const TEMPLATES = [
 ];
 
 async function main() {
+  // The first workspace (account space): the admin and its data
+  const workspace = (await prisma.workspace.findFirst({ orderBy: { createdAt: 'asc' } })) ?? (await prisma.workspace.create({ data: { id: 'ws_main', name: 'Main workspace' } }));
   const email = env.ADMIN_EMAIL.toLowerCase();
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     console.log(`• Admin user ${email} already exists (password unchanged)`);
   } else {
     await prisma.user.create({
-      data: { email, name: env.ADMIN_NAME, role: 'ADMIN', passwordHash: await bcrypt.hash(env.ADMIN_PASSWORD, 12) },
+      data: { email, name: env.ADMIN_NAME, role: 'ADMIN', workspaceId: workspace.id, passwordHash: await bcrypt.hash(env.ADMIN_PASSWORD, 12) },
     });
     console.log(`✓ Created admin user ${email}`);
   }
 
-  const templateCount = await prisma.promptTemplate.count();
+  const templateCount = await prisma.promptTemplate.count({ where: { workspaceId: workspace.id } });
   if (templateCount === 0) {
-    await prisma.promptTemplate.createMany({ data: TEMPLATES });
+    await prisma.promptTemplate.createMany({ data: TEMPLATES.map((t) => ({ ...t, workspaceId: workspace.id })) });
     console.log(`✓ Created ${TEMPLATES.length} starter prompt templates`);
   } else {
     console.log(`• ${templateCount} prompt template(s) already exist - skipped`);

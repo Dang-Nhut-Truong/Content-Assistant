@@ -1,4 +1,5 @@
 import { Router, type Request } from 'express';
+import { runInWorkspace } from '../../lib/workspace.js';
 import { env } from '../../config/env.js';
 import { videoUpload } from '../../middleware/upload.js';
 import { body, idParam, query } from '../../middleware/validate.js';
@@ -98,17 +99,17 @@ const param = (req: Request, name: string) => String(req.params[name] ?? '');
 
 extVideosRouter.post('/:runId/next', async (req, res) => {
   const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
-  res.json(await flow.extNext(run));
+  res.json(await runInWorkspace(run.workspaceId, () => flow.extNext(run)));
 });
 extVideosRouter.post('/:runId/ping', async (req, res) => {
   const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
-  res.json(await flow.extStep(run, body(req, extRunStepSchema).step));
+  res.json(await runInWorkspace(run.workspaceId, () => flow.extStep(run, body(req, extRunStepSchema).step)));
 });
 /** multipart/form-data: video */
 extVideosRouter.post('/:runId/videos/:videoId/file', videoUpload.single('video'), async (req, res) => {
   try {
     const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
-    res.json(await flow.extVideoFile(run, param(req, 'videoId'), req.file));
+    res.json(await runInWorkspace(run.workspaceId, () => flow.extVideoFile(run, param(req, 'videoId'), req.file)));
   } catch (err) {
     if (req.file) await deleteStoredFile(req.file.path).catch(() => undefined);
     throw err;
@@ -116,13 +117,13 @@ extVideosRouter.post('/:runId/videos/:videoId/file', videoUpload.single('video')
 });
 extVideosRouter.post('/:runId/videos/:videoId/flow', async (req, res) => {
   const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
-  res.json(await flow.extFlowUrl(run, param(req, 'videoId'), body(req, extFlowUrlSchema).url));
+  res.json(await runInWorkspace(run.workspaceId, () => flow.extFlowUrl(run, param(req, 'videoId'), body(req, extFlowUrlSchema).url)));
 });
 extVideosRouter.post('/:runId/videos/:videoId/failed', async (req, res) => {
   const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
-  res.json(await flow.extVideoFailed(run, param(req, 'videoId'), body(req, extVideoFailedSchema)));
+  res.json(await runInWorkspace(run.workspaceId, () => flow.extVideoFailed(run, param(req, 'videoId'), body(req, extVideoFailedSchema))));
 });
 extVideosRouter.post('/:runId/finish', async (req, res) => {
   const run = await flow.authorizeRun(param(req, 'runId'), runToken(req));
-  res.json(await flow.extFinish(run, body(req, extRunFinishSchema)));
+  res.json(await runInWorkspace(run.workspaceId, () => flow.extFinish(run, body(req, extRunFinishSchema))));
 });

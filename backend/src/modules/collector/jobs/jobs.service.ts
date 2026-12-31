@@ -11,6 +11,7 @@ import { logHistory } from '../../workflow/workflow.service.js';
 import { createPost } from '../posts.service.js';
 import { DUPLICATE_MESSAGES, findDuplicate } from '../duplicates.js';
 import { checkLink } from '../../../utils/link-check.js';
+import { extractArticle } from '../../articles/article-extractor.js';
 import { imageHash } from '../../../lib/dedupe.js';
 import { autoPublishPost, prepareArticle } from '../../wordpress/wordpress.service.js';
 import { defaultPrompt, queueVideos, startRunForCollect } from '../../video/flow-auto.service.js';
@@ -76,7 +77,7 @@ export async function createJob(input: z.infer<typeof createJobSchema>, userId?:
   const slug = pageSlug(rootUrl);
 
   const source =
-    (await prisma.source.findUnique({ where: { url: rootUrl } })) ??
+    (await prisma.source.findFirst({ where: { url: rootUrl } })) ??
     (await prisma.source.create({ data: { url: rootUrl, name: slug } }));
 
   if (input.wpSiteId && !(await prisma.wordPressSite.findUnique({ where: { id: input.wpSiteId } }))) throw badRequest('The chosen WordPress site no longer exists');
@@ -313,12 +314,34 @@ export async function extCheck(
     const dup = await findDuplicate({ articleUrl: url });
     if (dup) return skip('duplicate', DUPLICATE_MESSAGES.article, dup.postId);
     const link = await checkLink(url);
-    if (link.ok) return { skip: false as const, duplicate: false, articleUrl: url };
-    dead.push(`${new URL(url).hostname}: ${link.reason}`);
+    if (!link.ok) {
+      dead.push(`${new URL(url).hostname}: ${link.reason}`);
+      continue;
+    }
+    // A news link is needed: the page must really hold an article (not a shop or a login page)
+    if (job.requireArticle) {
+      const text = await articleText(url);
+      if (!text.ok) {
+        dead.push(`${new URL(url).hostname}: ${text.reason}`);
+        continue;
+      }
+    }
+    return { skip: false as const, duplicate: false, articleUrl: url };
   }
   // Links are optional for this run: keep the post, without the dead link
   if (!job.requireArticle) return { skip: false as const, duplicate: false, articleUrl: null, deadLinks: dead };
-  return skip('dead_link', `Skipped a post whose article link does not open (${dead.join('; ')})`.slice(0, 500));
+  return skip('dead_link', `Skipped a post with no usable news article (${dead.join('; ')})`.slice(0, 500));
+}
+
+/** Whether a link opens a page with article text (the same test as publishing on WordPress). */
+async function articleText(url: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  try {
+    const article = await extractArticle(url, true);
+    if (!article.content || article.wordCount < 30) return { ok: false, reason: 'no article text' };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: (err as Error).message.slice(0, 120) || 'could not read the article' };
+  }
 }
 
 /** The extension looked at a post and left it out (e.g. no article link in its comments). */

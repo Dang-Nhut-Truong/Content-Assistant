@@ -4,7 +4,8 @@
 // accounts and never changes the video settings (the user picks them once in Flow).
 // The background worker calls these functions one by one (window.__fcaFlow).
 (() => {
-  if (window.__fcaFlow) return;
+  const VERSION = chrome.runtime.getManifest().version;
+  if (window.__fcaFlow?.v === VERSION) return;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
@@ -269,6 +270,7 @@
     const file = b64ToFile({ b64, name, mime });
     const tried = [];
     const before = new Set(gridImages().map((i) => i.currentSrc || i.src));
+    const beforeEls = new Set(gridImages());
     const policyBefore = policyHits();
     let refusal = null;
     const appeared = () => {
@@ -276,7 +278,8 @@
         refusal = policySentence();
         return true;
       }
-      const fresh = gridImages().find((i) => !before.has(i.currentSrc || i.src));
+      // A new picture: a new element with a new address (Flow may re-sign the addresses of the old ones)
+      const fresh = gridImages().find((i) => !beforeEls.has(i) && !before.has(i.currentSrc || i.src));
       if (fresh) {
         fresh.dataset.fcaUpload = name;
         return fresh;
@@ -376,12 +379,83 @@
     return [...c.querySelectorAll('img')].some((img) => visible(img) && img.getBoundingClientRect().width < 200);
   }
 
+  /** Attaches the image straight to the prompt: paste it into the prompt box, else drop it on the prompt bar. */
+  async function pasteImage({ b64, name, mime }) {
+    const box = await waitFor(promptBox, 10000);
+    if (!box) return { ok: false, error: "Could not find the prompt box in Flow" };
+    if (promptHasImage()) return { ok: false, error: "The prompt already holds a picture" };
+    const file = b64ToFile({ b64, name, mime });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const beforeSrc = new Set(gridImages().map((i) => i.currentSrc || i.src));
+    const beforeEls = new Set(gridImages());
+    // The pasted picture may land in the project grid only: then it is uploaded, never upload it again
+    const landed = () => {
+      if (promptHasImage()) return "prompt";
+      const fresh = gridImages().find((i) => !beforeEls.has(i) && !beforeSrc.has(i.currentSrc || i.src));
+      if (!fresh) return null;
+      fresh.dataset.fcaUpload = name;
+      return "grid";
+    };
+    box.focus();
+    box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    let where = await waitFor(landed, 10000, 400);
+    if (where === "grid") where = (await waitFor(promptHasImage, 3000, 400)) ? "prompt" : "grid";
+    if (where === "prompt") return { ok: true, via: "paste" };
+    if (where === "grid") return { ok: false, uploaded: true };
+    const bar = composer() || box;
+    for (const type of ["dragenter", "dragover", "drop"]) {
+      bar.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt }));
+      await sleep(200);
+    }
+    where = await waitFor(landed, 10000, 400);
+    if (where === "grid") where = (await waitFor(promptHasImage, 3000, 400)) ? "prompt" : "grid";
+    if (where === "prompt") return { ok: true, via: "drop" };
+    if (where === "grid") return { ok: false, uploaded: true };
+    return { ok: false, error: "Flow ignored the pasted picture" };
+  }
+
+  /** Removes the pictures still attached to the prompt (Flow keeps the last one after creating). */
+  async function clearPromptImages() {
+    let removed = 0;
+    for (let round = 0; round < 6; round++) {
+      const c = composer();
+      const thumbs = c ? [...c.querySelectorAll("img")].filter((img) => visible(img) && img.getBoundingClientRect().width < 200) : [];
+      if (!thumbs.length) break;
+      let box = thumbs[0].parentElement;
+      let btn = null;
+      for (let i = 0; box && box !== c && i < 5; i++, box = box.parentElement) {
+        hover(box);
+        btn = [...box.querySelectorAll("button, [role=\"button\"]")].find((b) => /close|cancel|clear|delete|remove|Xóa|Gỡ|Bỏ/i.test(label(b)));
+        if (btn) break;
+      }
+      if (!btn) break;
+      await sleep(250);
+      press(btn);
+      await sleep(600);
+      removed++;
+    }
+    return { ok: !promptHasImage(), removed };
+  }
+
   /** Attaches the uploaded image to the prompt: tile menu ⋮ → "Add to prompt". */
   async function addToPrompt({ name }) {
     if (promptHasImage()) return { ok: true, already: true };
     const tile = await waitFor(() => tileOf(name), 15000);
     if (!tile) return { ok: false, error: 'Could not find the uploaded image in the Flow project' };
     const tried = [];
+    const img = tile.matches("img") ? tile : tile.querySelector("img") || tile;
+    const r = img.getBoundingClientRect();
+    img.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, view: window, button: 2, buttons: 2, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+    const viaMenu = await waitFor(() => clickables(/Thêm vào câu lệnh|Add to prompt/i)[0], 4000);
+    tried.push(`right-click menu:${viaMenu ? "found" : "not found"}`);
+    if (viaMenu) {
+      press(viaMenu);
+      if (await waitFor(promptHasImage, 8000)) return { ok: true, via: "right-click" };
+      tried.push("no image in the prompt after it");
+    }
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+    await sleep(300);
     hover(tile);
     tile.querySelectorAll('*').forEach((el, i) => i < 40 && hover(el));
     await sleep(600);
@@ -579,7 +653,7 @@
   }
 
 
-  async function submit({ tries = 3 } = {}) {
+  async function submit() {
     const btn = await waitFor(() => {
       const b = createButton();
       return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' ? b : null;
@@ -589,32 +663,15 @@
     const promptBefore = norm(promptText());
     const started = () => resultCards().length > cardsBefore || (promptBefore && !norm(promptText())) || [...document.querySelectorAll('div, span')].some((el) => el.childElementCount === 0 && visible(el) && /^\s*\d{1,3}\s?%\s*$/.test(el.textContent || ''));
     // The picture added to the prompt may still be loading (the button looks ready but Flow ignores
-    // the click): wait for it, then click again a few times, as a person would
+    // the click): wait for it before the one click
     await waitFor(() => { const c = composer(); return !c || [...c.querySelectorAll('img')].every((i) => i.complete); }, 15000, 500);
     await sleep(2000);
-    for (let tryNo = 0; tryNo < tries && !started(); tryNo++) {
-      const b = createButton() || btn;
-      if (!b) break;
-      if (tryNo === 0) press(b);
-      else if (tryNo === 1) {
-        b.focus();
-        for (const type of ['keydown', 'keyup']) b.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
-        press(b);
-      } else {
-        promptBox()?.focus();
-        await sleep(300);
-        press(b);
-      }
-      await waitFor(started, 6000, 300);
-    }
-    if (!started()) {
-      // Else Enter in the prompt box, as the keyboard does
-      const box = promptBox();
-      if (box) {
-        box.focus();
-        for (const type of ['keydown', 'keypress', 'keyup']) box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-        await waitFor(started, 4000, 300);
-      }
+    // Click ONCE only: every click that Flow takes costs credits. Flow first shows a grey card and only
+    // later the %, so wait long enough before deciding that nothing happened (no second click ever).
+    const b = createButton() || btn;
+    if (b && !started()) {
+      press(b);
+      await waitFor(started, 25000, 500);
     }
     if (!started() && !btn) return { ok: false, error: 'The Create button in Flow is not available' };
     await sleep(1500);
@@ -795,5 +852,5 @@
     }
   }
 
-  window.__fcaFlow = { say, state, newProject, checkSettings, setMode, uploadImage, setPrompt, addToPrompt, gridSettled, snapshot, submit, poll, findVideo, startDownload, readVideo, promptHasImage: () => promptHasImage() };
+  window.__fcaFlow = { v: VERSION, say, state, newProject, checkSettings, setMode, uploadImage, setPrompt, addToPrompt, clearPromptImages, pasteImage, gridSettled, snapshot, submit, poll, findVideo, startDownload, readVideo, promptHasImage: () => promptHasImage() };
 })();

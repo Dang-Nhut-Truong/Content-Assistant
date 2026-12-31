@@ -8,7 +8,7 @@ export const NAV = [
   { to: '/posts', label: 'Collected Posts', icon: Newspaper },
   { to: '/wordpress', label: 'WordPress', icon: Globe },
   { to: '/facebook', label: 'Facebook', icon: CalendarClock },
-  { to: '/gemini', label: 'Gemini queue', icon: Sparkles },
+  { to: '/gemini', label: 'Image queue', icon: Sparkles },
   { to: '/assistant', label: 'Assistant', icon: Bot },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

@@ -37,7 +37,7 @@ export async function listSites() {
 /** Logs in with the given details; only saves them when the login works. */
 export async function createSite(input: z.infer<typeof siteSchema>) {
   const url = normalizeSiteUrl(input.url);
-  if (await prisma.wordPressSite.findUnique({ where: { url } })) throw conflict('This site is already added. Edit it to change the login.');
+  if (await prisma.wordPressSite.findFirst({ where: { url } })) throw conflict('This site is already added. Edit it to change the login.');
   const creds = { url, username: input.username, password: input.password };
   const session = await connect(creds, true);
   const site = await prisma.wordPressSite.create({
@@ -58,7 +58,7 @@ export async function updateSite(id: string, input: z.infer<typeof updateSiteSch
   const site = await findSite(id);
   const old = credentials(site);
   const url = input.url ? normalizeSiteUrl(input.url) : site.url;
-  if (url !== site.url && (await prisma.wordPressSite.findUnique({ where: { url } }))) throw conflict('Another saved site already uses this address');
+  if (url !== site.url && (await prisma.wordPressSite.findFirst({ where: { url } }))) throw conflict('Another saved site already uses this address');
   const creds = { url, username: input.username ?? site.username, password: input.password || old.password };
   forgetSession(old);
   const session = await connect(creds, true);
@@ -125,13 +125,15 @@ export async function autoPublishPost(
     ticket?: PostTicket;
     /** The article translated by Chrome's translator. */
     translated: { title: string; content: string; sourceUrl: string };
+    /** Publish again even when this site already has the article (republish from the saved text). */
+    force?: boolean;
   },
 ) {
   const t = opts.ticket;
   throwIfStopped(t);
   const post = await prisma.contentPost.findUnique({ where: { id: postId }, include: { images: { orderBy: { position: 'asc' }, take: 1 } } });
   if (!post?.articleUrl) return null;
-  const done = await prisma.wordPressPublication.findFirst({ where: { postId, siteId, status: 'publish' } });
+  const done = opts.force ? null : await prisma.wordPressPublication.findFirst({ where: { postId, siteId, status: 'publish' } });
   if (done) {
     await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'PUBLISHED', wpLink: done.link, wpError: null } });
     return done;
@@ -143,6 +145,8 @@ export async function autoPublishPost(
     // Stopped while translating: nothing is published
     throwIfStopped(t);
     if (!translated.title.trim() || !translated.content.trim()) throw badRequest('The translation came back empty');
+    // Keep the translation: Republish uses it later without reading or translating the article again
+    await prisma.contentPost.update({ where: { id: postId }, data: { wpTitle: translated.title.trim(), wpContent: translated.content } });
 
     const pub = await publish(
       {
@@ -210,6 +214,24 @@ export async function retryPublish(
   await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'QUEUED', wpError: null } });
   const t = ticket(postId);
   void withPostSlot(() => autoPublishPost(postId, siteId, { userId, ticket: t, translated: input.translated }), t).catch(() => undefined);
+  return { status: 'QUEUED' };
+}
+
+/** Publishes the saved translation again (a new WordPress post): no reading, no translating. */
+export async function republishSaved(postId: string, input: { siteId?: string }, userId?: string) {
+  const post = await prisma.contentPost.findUnique({ where: { id: postId }, select: { articleUrl: true, wpStatus: true, wpTitle: true, wpContent: true } });
+  if (!post) throw notFound('Post');
+  if (!post.wpTitle || !post.wpContent) throw badRequest('No saved translation for this post: use Retry to translate it again');
+  if (!post.articleUrl) throw badRequest('This post has no news article link');
+  if (post.wpStatus === 'PENDING' || post.wpStatus === 'QUEUED') throw conflict('Publishing is already in progress or waiting in line');
+  const job = await prisma.collectJob.findFirst({ where: { postIds: { has: postId } }, orderBy: { createdAt: 'desc' } });
+  const siteId = input.siteId ?? job?.wpSiteId ?? (await prisma.wordPressSite.findFirst({ orderBy: { createdAt: 'asc' } }))?.id;
+  if (!siteId) throw badRequest('Set up a WordPress site first (WordPress tab)');
+  await findSite(siteId);
+  await prisma.contentPost.update({ where: { id: postId }, data: { wpStatus: 'QUEUED', wpError: null } });
+  const t = ticket(postId);
+  const translated = { title: post.wpTitle, content: post.wpContent, sourceUrl: post.articleUrl };
+  void withPostSlot(() => autoPublishPost(postId, siteId, { userId, ticket: t, translated, force: true }), t).catch(() => undefined);
   return { status: 'QUEUED' };
 }
 

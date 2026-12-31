@@ -252,14 +252,14 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                   </p>
                 )}
 
-                <label className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer" title="The images wait in the Gemini queue to be remade; the prompt follows the language you translate to.">
+                <label className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer" title="The images wait in the Image queue to be remade on Flow or Gemini; the prompt follows the language you translate to.">
                   <input
                     type="checkbox"
                     className="size-4 rounded border-slate-300"
                     checked={geminiQueue}
                     onChange={(e) => { setGeminiQueue(e.target.checked); localStorage.setItem(GEMINI_QUEUE_KEY, e.target.checked ? '1' : '0'); }}
                   />
-                  <Sparkles className="size-4 text-slate-400" /> Queue the images for Gemini
+                  <Sparkles className="size-4 text-slate-400" /> Queue the images to remake
                   {geminiQueue && <Link className="text-xs font-medium text-brand-600 underline" to="/gemini">open queue</Link>}
                 </label>
 

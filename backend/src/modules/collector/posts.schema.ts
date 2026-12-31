@@ -25,6 +25,8 @@ export const listPostsSchema = z.object({
   search: z.string().trim().optional(),
   status: z.string().optional(),
   sourceId: z.string().optional(),
+  /** Media: posts with a made video, without one, with an AI-remade picture, or with the original only. */
+  media: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['video', 'novideo', 'ai', 'original']).optional()),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
   /** Only these posts (comma-separated ids), e.g. the ones the Assistant picked. */

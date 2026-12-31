@@ -64,6 +64,8 @@ export const extVideoFailedSchema = z.object({
   error: z.string().trim().min(1).max(2000),
   /** Not the video's fault (e.g. out of credits): put it back in the queue. */
   requeue: z.boolean().optional(),
+  /** Requeued, but the video may already be in that Flow project (tab closed): look there first. */
+  keepFlow: z.boolean().optional(),
 });
 
 export const extRunFinishSchema = z.object({

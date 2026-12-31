@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { ClipboardCopy, ExternalLink, ImageUp, Send, SkipForward, Sparkles } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, PageHeader } from '@/components/ui';
 import { errorMessage, get, post, put } from '@/services/api';
-import { sendToGemini, type GeminiQueueItem as QueueItem } from '@/lib/geminiRelay';
+import { sendToGemini, type GeminiQueueItem as QueueItem, type ImageTool } from '@/lib/geminiRelay';
 
 const GEMINI_URL = 'https://gemini.google.com/app';
 
@@ -36,20 +36,20 @@ export function GeminiQueuePage() {
   const item = items[0];
   const [copied, setCopied] = useState<{ image?: boolean; prompt?: boolean }>({});
   const [dragging, setDragging] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<ImageTool | null>(null);
   const pickRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => setCopied({}), [item?.id]);
 
-  const start = async () => {
+  const start = async (tool: ImageTool) => {
     if (!item) return;
-    setSending(true);
+    setSending(tool);
     try {
-      await sendToGemini(item, items.length);
+      await sendToGemini(item, items.length, tool);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
-      setSending(false);
+      setSending(null);
     }
   };
 
@@ -117,8 +117,8 @@ export function GeminiQueuePage() {
   return (
     <>
       <PageHeader
-        title="Gemini queue"
-        description="Collected images to remake on Gemini (free), one at a time. The picture you paste back replaces the image in the app."
+        title="Image queue"
+        description="Collected images to remake on Google Flow or Gemini, one at a time. The new picture replaces the image in the app."
         actions={<a href={GEMINI_URL} target="_blank" rel="noopener noreferrer"><Button variant="secondary" icon={<ExternalLink className="size-4" />}>Open Gemini</Button></a>}
       />
       {queue.isLoading ? (
@@ -139,13 +139,18 @@ export function GeminiQueuePage() {
             <CardBody className="space-y-4 text-sm">
               <img src={item.url} alt="" className="max-h-80 w-full rounded-lg bg-slate-100 object-contain" />
               <div className="rounded-lg border border-brand-200 bg-brand-50 p-3">
-                <Button icon={<Send className="size-4" />} loading={sending} onClick={() => void start()}>
-                  Send to Gemini
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button icon={<Send className="size-4" />} loading={sending === 'flow'} disabled={!!sending} onClick={() => void start('flow')}>
+                    Send to Flow
+                  </Button>
+                  <Button variant="secondary" icon={<Sparkles className="size-4" />} loading={sending === 'gemini'} disabled={!!sending} onClick={() => void start('gemini')}>
+                    Send to Gemini
+                  </Button>
+                </div>
                 <p className="mt-2 text-xs text-slate-600">
-                  The extension opens a new Gemini chat with this image and the prompt. You press Gemini&apos;s send button ➤, then
-                  <b> Save &amp; next ➜</b> on its panel when the picture is made: it replaces the image here at once and the next image goes
-                  to Gemini. Keep the app open in a tab (any page).
+                  The extension puts this image and the prompt into your Google Flow project (image mode, x1) or a new Gemini chat. You press
+                  the arrow ➜ there, then <b>Save &amp; next ➜</b> on its panel when the picture is made: it replaces the image here at once and
+                  the next image goes in. Keep the app open in a tab (any page).
                 </p>
               </div>
               <p className="text-xs font-medium text-slate-500">Or by hand:</p>

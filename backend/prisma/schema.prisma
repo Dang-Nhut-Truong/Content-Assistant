@@ -95,30 +95,60 @@ enum CollectJobStatus {
 
 // ─── Models ─────────────────────────────────────────────────────────────────
 
+/// One account space: its own sources, posts, sites, Pages, queues and settings.
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+
+  users                 User[]
+  sources               Source[]
+  posts                 ContentPost[]
+  images                ContentImage[]
+  translations          Translation[]
+  promptTemplates       PromptTemplate[]
+  videos                GeneratedVideo[]
+  articles              Article[]
+  packages              ContentPackage[]
+  history               WorkflowHistory[]
+  collectJobs           CollectJob[]
+  wordpressSites        WordPressSite[]
+  wordpressPublications WordPressPublication[]
+  videoRuns             VideoRun[]
+  facebookPages         FacebookPage[]
+  facebookSchedules     FacebookSchedule[]
+  settings              AppSetting[]
+}
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
+  workspaceId  String    @default("")
+  workspace    Workspace @relation(fields: [workspaceId], references: [id])
+  id           String    @id @default(cuid())
+  email        String    @unique
   name         String
   passwordHash String
-  role         Role     @default(ADMIN)
-  isActive     Boolean  @default(true)
+  role         Role      @default(ADMIN)
+  isActive     Boolean   @default(true)
   lastLoginAt  DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
-  posts        ContentPost[]
-  history      WorkflowHistory[]
+  posts   ContentPost[]
+  history WorkflowHistory[]
 }
 
 model Source {
-  id          String   @id @default(cuid())
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String    @default("")
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String    @id @default(cuid())
   name        String
   /// Normalised Facebook Page URL (lowercase host, no trailing slash / query).
-  url         String   @unique
+  url         String
   description String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   /// Where the photo walk got to, so the next run does not start over (photo keys: https://www.facebook.com/photo/?fbid=…).
   /// Newest photo of the part already gone through (from the top of the Photos tab).
@@ -127,66 +157,79 @@ model Source {
   walkTail    String?
   walkTailUrl String?
   /// The walk has been through every photo of the Page once: only new photos need looking at.
-  walkDone    Boolean  @default(false)
+  walkDone    Boolean   @default(false)
   walkAt      DateTime?
 
   posts       ContentPost[]
   collectJobs CollectJob[]
 
+  @@unique([workspaceId, url])
   @@index([isActive])
+  @@index([workspaceId])
 }
 
 model ContentPost {
-  id               String          @id @default(cuid())
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId      String    @default("")
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id               String    @id @default(cuid())
   sourceId         String?
-  source           Source?         @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  source           Source?   @relation(fields: [sourceId], references: [id], onDelete: SetNull)
   /// Original Facebook post URL (normalised). Optional but unique when present.
-  postUrl          String?         @unique
+  postUrl          String?
   originalCaption  String
-  originalLanguage String          @default("en")
+  originalLanguage String    @default("en")
   articleUrl       String?
-  collectedAt      DateTime        @default(now())
+  collectedAt      DateTime  @default(now())
   notes            String?
-  collectionMethod String          @default("manual")
+  collectionMethod String    @default("manual")
 
-  status           WorkflowStatus  @default(NEW)
-  lastError        String?
+  status    WorkflowStatus @default(NEW)
+  lastError String?
 
   // Caption track
   /// sha256 of the normalised original caption, to recognise the same post again.
-  captionHash      String?
-  captionStatus    CaptionStatus   @default(NONE)
-  finalCaption     String?
+  captionHash       String?
+  captionStatus     CaptionStatus @default(NONE)
+  finalCaption      String?
   captionApprovedAt DateTime?
 
   // WordPress track (automatic article publishing)
   /// QUEUED (waiting in line) | PENDING (in progress) | PUBLISHED | FAILED, null when not published
-  wpStatus         String?
-  wpLink           String?
-  wpError          String?
+  wpStatus  String?
+  wpLink    String?
+  wpError   String?
+  /// The translated article as last sent to WordPress (title + HTML), kept to republish without translating again
+  wpTitle   String?
+  wpContent String?
 
-  createdById      String?
-  createdBy        User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
+  createdById String?
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  images           ContentImage[]
-  translations     Translation[]
-  videos           GeneratedVideo[]
-  article          Article?
-  package          ContentPackage?
-  history          WorkflowHistory[]
-  publications     WordPressPublication[]
+  images            ContentImage[]
+  translations      Translation[]
+  videos            GeneratedVideo[]
+  article           Article?
+  package           ContentPackage?
+  history           WorkflowHistory[]
+  publications      WordPressPublication[]
   facebookSchedules FacebookSchedule[]
 
+  @@unique([workspaceId, postUrl])
   @@index([captionHash])
   @@index([status])
   @@index([sourceId])
   @@index([collectedAt])
   @@index([createdAt])
+  @@index([workspaceId])
 }
 
 model ContentImage {
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId  String      @default("")
+  workspace    Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   id           String      @id @default(cuid())
   postId       String
   post         ContentPost @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -204,29 +247,33 @@ model ContentImage {
   /// Waiting in the Gemini queue (remade by hand on Gemini, then pasted back into the app)
   geminiQueued Boolean     @default(false)
 
-  videos       GeneratedVideo[]
-  featuredIn   Article[]
+  videos     GeneratedVideo[]
+  featuredIn Article[]
 
   @@index([postId])
   @@index([dhash])
   @@index([geminiQueued])
+  @@index([workspaceId])
 }
 
 /// One translation attempt. Every translate/regenerate creates a new row so history is kept.
 model Translation {
-  id              String            @id @default(cuid())
-  postId          String
-  post            ContentPost       @relation(fields: [postId], references: [id], onDelete: Cascade)
-  articleId       String?
-  article         Article?          @relation(fields: [articleId], references: [id], onDelete: Cascade)
-  kind            TranslationKind
-  version         Int
-  status          TranslationStatus @default(DRAFT)
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String            @default("")
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String            @id @default(cuid())
+  postId      String
+  post        ContentPost       @relation(fields: [postId], references: [id], onDelete: Cascade)
+  articleId   String?
+  article     Article?          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  kind        TranslationKind
+  version     Int
+  status      TranslationStatus @default(DRAFT)
 
-  sourceLanguage  String
-  targetLanguage  String            @default("fi-FI")
-  mode            String            @default("translate")
-  instructions    String?
+  sourceLanguage String
+  targetLanguage String  @default("fi-FI")
+  mode           String  @default("translate")
+  instructions   String?
 
   originalTitle   String?
   originalText    String
@@ -239,56 +286,66 @@ model Translation {
   metaDescription String?
   slug            String?
 
-  provider        String
-  model           String
-  error           String?
+  provider   String
+  model      String
+  error      String?
   /// Set when the result looks incomplete (much shorter than the original, paragraphs missing).
-  warning         String?
-  durationMs      Int?
+  warning    String?
+  durationMs Int?
 
-  reviewedAt      DateTime?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  reviewedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   @@unique([postId, kind, version])
   @@index([postId, kind])
   @@index([status])
+  @@index([workspaceId])
 }
 
 model PromptTemplate {
-  id          String   @id @default(cuid())
-  name        String   @unique
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String    @default("")
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String    @id @default(cuid())
+  name        String
   description String?
-  category    String   @default("general")
+  category    String    @default("general")
   prompt      String
-  isDefault   Boolean  @default(false)
-  usageCount  Int      @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  isDefault   Boolean   @default(false)
+  usageCount  Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
-  videos      GeneratedVideo[]
+  videos GeneratedVideo[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
 }
 
 model GeneratedVideo {
-  id           String         @id @default(cuid())
-  postId       String
-  post         ContentPost    @relation(fields: [postId], references: [id], onDelete: Cascade)
-  imageId      String?
-  image        ContentImage?  @relation(fields: [imageId], references: [id], onDelete: SetNull)
-  templateId   String?
-  template     PromptTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  prompt       String
-  status       VideoStatus    @default(PENDING)
-  tool         String         @default("google-flow")
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String          @default("")
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String          @id @default(cuid())
+  postId      String
+  post        ContentPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  imageId     String?
+  image       ContentImage?   @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  templateId  String?
+  template    PromptTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  prompt      String
+  status      VideoStatus     @default(PENDING)
+  tool        String          @default("google-flow")
   /// Made by the Chrome extension on Google Flow (queued, then picked up by a VideoRun).
-  auto         Boolean        @default(false)
-  runId        String?
+  auto        Boolean         @default(false)
+  runId       String?
   /// sha256 of the video file: the same file is never saved for two posts.
-  fileHash     String?
-  flowUrl      String?
+  fileHash    String?
+  flowUrl     String?
 
   originalName String?
-  storagePath  String?        @unique
+  storagePath  String? @unique
   mimeType     String?
   size         Int?
   durationSec  Float?
@@ -298,61 +355,69 @@ model GeneratedVideo {
   error        String?
 
   /// The video chosen for the content package.
-  isSelected   Boolean        @default(false)
-  startedAt    DateTime?
-  completedAt  DateTime?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  isSelected  Boolean   @default(false)
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
-  packages     ContentPackage[]
+  packages ContentPackage[]
 
   @@index([postId])
   @@index([status])
   @@index([auto, status])
   @@index([fileHash])
+  @@index([workspaceId])
 }
 
 model Article {
-  id                String          @id @default(cuid())
-  postId            String          @unique
-  post              ContentPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String      @default("")
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String      @id @default(cuid())
+  postId      String      @unique
+  post        ContentPost @relation(fields: [postId], references: [id], onDelete: Cascade)
 
-  originalUrl       String?
-  originalTitle     String?
-  originalContent   String?
-  sourceName        String?
-  usagePermission   UsagePermission @default(UNKNOWN)
+  originalUrl     String?
+  originalTitle   String?
+  originalContent String?
+  sourceName      String?
+  usagePermission UsagePermission @default(UNKNOWN)
 
-  finnishTitle      String?
+  finnishTitle    String?
   /// Rich text (HTML)
-  finnishContent    String?
-  seoTitle          String?
-  metaDescription   String?
-  slug              String?
-  categories        String[]        @default([])
-  tags              String[]        @default([])
-  attribution       String?
+  finnishContent  String?
+  seoTitle        String?
+  metaDescription String?
+  slug            String?
+  categories      String[] @default([])
+  tags            String[] @default([])
+  attribution     String?
 
-  featuredImageId   String?
-  featuredImage     ContentImage?   @relation(fields: [featuredImageId], references: [id], onDelete: SetNull)
+  featuredImageId String?
+  featuredImage   ContentImage? @relation(fields: [featuredImageId], references: [id], onDelete: SetNull)
 
-  status            ArticleStatus   @default(DRAFT)
-  approvedAt        DateTime?
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  status     ArticleStatus @default(DRAFT)
+  approvedAt DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
 
-  translations      Translation[]
+  translations Translation[]
 
   @@index([status])
+  @@index([workspaceId])
 }
 
 /// Final output. Content fields are snapshots taken when the package is (re)built.
 model ContentPackage {
-  id                String        @id @default(cuid())
-  postId            String        @unique
-  post              ContentPost   @relation(fields: [postId], references: [id], onDelete: Cascade)
-  videoId           String?
-  video             GeneratedVideo? @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String          @default("")
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String          @id @default(cuid())
+  postId      String          @unique
+  post        ContentPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  videoId     String?
+  video       GeneratedVideo? @relation(fields: [videoId], references: [id], onDelete: SetNull)
 
   captionFi         String?
   articleTitleFi    String?
@@ -363,86 +428,98 @@ model ContentPackage {
   videoStatus       String
   articleStatus     String
 
-  status            PackageStatus @default(DRAFT)
-  completedAt       DateTime?
-  lastExportedAt    DateTime?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  status         PackageStatus @default(DRAFT)
+  completedAt    DateTime?
+  lastExportedAt DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
   @@index([status])
+  @@index([workspaceId])
 }
 
 model WorkflowHistory {
-  id         String          @id @default(cuid())
-  postId     String?
-  post       ContentPost?    @relation(fields: [postId], references: [id], onDelete: Cascade)
-  entityType String
-  entityId   String?
-  action     String
-  fromStatus WorkflowStatus?
-  toStatus   WorkflowStatus?
-  message    String?
-  metadata   Json?
-  success    Boolean         @default(true)
-  userId     String?
-  user       User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
-  createdAt  DateTime        @default(now())
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String          @default("")
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String          @id @default(cuid())
+  postId      String?
+  post        ContentPost?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  entityType  String
+  entityId    String?
+  action      String
+  fromStatus  WorkflowStatus?
+  toStatus    WorkflowStatus?
+  message     String?
+  metadata    Json?
+  success     Boolean         @default(true)
+  userId      String?
+  user        User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt   DateTime        @default(now())
 
   @@index([postId])
   @@index([createdAt])
   @@index([entityType])
+  @@index([workspaceId])
 }
 
 /// One automatic collection run: the browser extension opens the Page in the user's own
 /// logged-in Chrome, reads the newest posts and sends them here using a one-off job token.
 model CollectJob {
-  id            String           @id @default(cuid())
-  sourceId      String?
-  source        Source?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
-  pageUrl       String
-  requested     Int
-  collected     Int              @default(0)
-  skipped       Int              @default(0)
-  autoTranslate Boolean          @default(true)
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId      String           @default("")
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id               String           @id @default(cuid())
+  sourceId         String?
+  source           Source?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  pageUrl          String
+  requested        Int
+  collected        Int              @default(0)
+  skipped          Int              @default(0)
+  autoTranslate    Boolean          @default(true)
   /// Source language of the captions ("auto" = detect).
-  language      String           @default("auto")
+  language         String           @default("auto")
   /// Language the captions are translated into.
-  targetLanguage String          @default("fi")
+  targetLanguage   String           @default("fi")
   /// Caption translator chosen for this run: "ai" or "deepl".
-  translator    String           @default("ai")
+  translator       String           @default("ai")
   /// Only keep posts whose comments (or caption) link to a news article.
-  requireArticle Boolean @default(true)
+  requireArticle   Boolean          @default(true)
   /// Make a video on Google Flow for each collected post (the extension does it alongside).
-  makeVideos    Boolean          @default(false)
+  makeVideos       Boolean          @default(false)
   /// Put the collected images in the Gemini queue (remade by hand on Gemini)
-  geminiQueue   Boolean          @default(false)
+  geminiQueue      Boolean          @default(false)
   /// Publish each post's article on this WordPress site (translated) as soon as it is collected.
-  wpSiteId      String?
-  status        CollectJobStatus @default(PENDING)
-  message       String?
+  wpSiteId         String?
+  status           CollectJobStatus @default(PENDING)
+  message          String?
   /// Problem with the run's background caption translation (e.g. the engine ran out of quota).
   translationIssue String?
   /// sha256 of the job token; the token itself is only returned once, to the app.
-  tokenHash     String
-  postIds       String[]         @default([])
-  createdById   String?
-  lastSeenAt    DateTime?
-  startedAt     DateTime?
-  finishedAt    DateTime?
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+  tokenHash        String
+  postIds          String[]         @default([])
+  createdById      String?
+  lastSeenAt       DateTime?
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   @@index([createdAt])
   @@index([status])
+  @@index([workspaceId])
 }
 
 /// A WordPress site the editor publishes to. The password is stored encrypted (AES-256-GCM)
 /// and never returned to the browser.
 model WordPressSite {
-  id            String   @id @default(cuid())
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId   String    @default("")
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id            String    @id @default(cuid())
   name          String
   /// Site address without trailing slash, e.g. https://example.com
-  url           String   @unique
+  url           String
   username      String
   passwordEnc   String
   /// "basic" (application password) or "cookie" (normal login), whichever worked last.
@@ -451,14 +528,20 @@ model WordPressSite {
   wpUserName    String?
   lastCheckedAt DateTime?
   lastError     String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
-  publications  WordPressPublication[]
+  publications WordPressPublication[]
+
+  @@unique([workspaceId, url])
+  @@index([workspaceId])
 }
 
 /// One post created on a WordPress site from this app.
 model WordPressPublication {
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String        @default("")
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   id          String        @id @default(cuid())
   siteId      String
   site        WordPressSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
@@ -475,44 +558,57 @@ model WordPressPublication {
 
   @@index([postId])
   @@index([createdAt])
+  @@index([workspaceId])
 }
 
 /// One session of the Chrome extension making the queued videos on Google Flow.
 model VideoRun {
-  id          String    @id @default(cuid())
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId  String    @default("")
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id           String    @id @default(cuid())
   /// RUNNING, DONE, FAILED or STOPPED
-  status      String    @default("RUNNING")
-  message     String?
-  made        Int       @default(0)
-  failed      Int       @default(0)
+  status       String    @default("RUNNING")
+  message      String?
+  made         Int       @default(0)
+  failed       Int       @default(0)
   /// sha256 of the run token; the token itself is only returned once, to the app.
-  tokenHash   String
-  createdById String?
+  tokenHash    String
+  createdById  String?
   /// Started together with this collection: waits for its new posts until the collection ends.
   collectJobId String?
-  lastSeenAt  DateTime?
-  finishedAt  DateTime?
-  createdAt   DateTime  @default(now())
+  lastSeenAt   DateTime?
+  finishedAt   DateTime?
+  createdAt    DateTime  @default(now())
 
   @@index([status])
+  @@index([workspaceId])
 }
-
 
 /// A post handed to Make.com, which schedules it on the Facebook Page (Facebook holds it until then).
 /// A Facebook Page posts are scheduled on, in Meta Business Suite (asset_id in its address).
 model FacebookPage {
-  id        String   @id @default(cuid())
-  name      String
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String             @default("")
+  workspace   Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String             @id @default(cuid())
+  name        String
   /// Business Suite asset_id of the Page (business.facebook.com/latest/...?asset_id=…)
-  assetId   String   @unique
+  assetId     String
   /// Which Facebook account (or Edge profile) manages it, for the user's own reference
-  account   String?
-  createdAt DateTime @default(now())
-  schedules FacebookSchedule[]
+  account     String?
+  createdAt   DateTime           @default(now())
+  schedules   FacebookSchedule[]
+
+  @@unique([workspaceId, assetId])
+  @@index([workspaceId])
 }
 
 /// A post scheduled by hand in Meta Business Suite (filled by the extension); it holds its posting time.
 model FacebookSchedule {
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String        @default("")
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   id          String        @id @default(cuid())
   postId      String
   post        ContentPost   @relation(fields: [postId], references: [id], onDelete: Cascade)
@@ -529,12 +625,18 @@ model FacebookSchedule {
 
   @@index([postId])
   @@index([pageId, scheduledAt])
+  @@index([workspaceId])
 }
 
 /// Small settings changed from the app (key → value), e.g. the daily Facebook posting times.
 model AppSetting {
-  key       String   @id
-  value     String
-  updatedAt DateTime @updatedAt
-}
+  /// The workspace (account space) this belongs to: every account sees only its own data
+  workspaceId String    @default("")
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  key         String
+  value       String
+  updatedAt   DateTime  @updatedAt
 
+  @@id([workspaceId, key])
+  @@index([workspaceId])
+}
