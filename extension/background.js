@@ -716,7 +716,8 @@ async function openNewProject(run, tabId) {
   const p = await flowCall(tabId, 'newProject');
   if (!p?.ok) throw new Error(p?.error || 'Could not open a new Flow project');
   await sleep(between(2000, 3500));
-  await flowCall(tabId, 'setMode', { mode: 'video' }).catch(() => null);
+  const framed = await flowCall(tabId, 'setMode', { mode: 'video', aspect: '9:16' }).catch(() => null);
+  if (framed?.aspectError) await step(run, tabId, framed.aspectError);
   const settings = await flowCall(tabId, 'checkSettings');
   if (!settings?.ok) return { stop: settings?.error || 'Check the video settings in Flow', requeue: true };
   return null;
@@ -1100,7 +1101,8 @@ async function fillFlowImage(item) {
   const id = await flowImageTab();
   await geminiCall(id, 'status', { text: 'Filling Flow…', done: true });
   const problems = [];
-  const mode = await flowCall(id, 'setMode', { mode: 'image' });
+  const mode = await flowCall(id, 'setMode', { mode: 'image', aspect: '1:1' });
+  if (mode?.aspectError) problems.push(mode.aspectError);
   if (!mode?.ok) problems.push(`Image mode: ${mode?.error || 'not set'}. Choose “Hình ảnh” x1 yourself.`);
   const say = (text) => geminiCall(id, 'status', { text, done: true }).catch(() => {});
   // Flow keeps the last picture in the prompt bar: take it out, or the new one is never added
@@ -1125,7 +1127,7 @@ async function fillFlowImage(item) {
     await sleep(800);
     await catchFilePicker(id);
     const again = await upload();
-    await flowCall(id, 'setMode', { mode: 'image' }).catch(() => null);
+    await flowCall(id, 'setMode', { mode: 'image', aspect: '1:1' }).catch(() => null);
     await sleep(800);
     if (again?.ok || again?.refused) up = again;
   }

@@ -152,12 +152,15 @@
    * Puts the prompt bar in Video mode (or Image), making one result per prompt (x1), as the user would
    * in the settings panel. Model, size and the rest are left as the user chose them.
    */
-  async function setMode({ mode }) {
+  async function setMode({ mode, aspect }) {
     const pill = await waitFor(settingsPill, 10000);
     if (!pill) return { ok: false, error: 'Could not find the settings next to the prompt box in Flow' };
     const isMode = () => (mode === 'video' ? /^Video\b/i.test(pillText()) : !/^Video\b/i.test(pillText()));
     const single = () => !/\bx[2-4]\b/i.test(pillText());
-    if (isMode() && single()) return { ok: true, text: pillText() };
+    // Frame: 9:16 for videos, 1:1 for pictures (shown in the pill, e.g. "Video · 360p · 4 giây · 9:16 · x1")
+    const ratioRe = aspect ? new RegExp(`(^|[^\\d])${aspect.replace(':', '\\s*:\\s*')}([^\\d]|$)`) : null;
+    const aspectOk = () => !ratioRe || ratioRe.test(pillText());
+    if (isMode() && single() && aspectOk()) return { ok: true, text: pillText() };
     press(pill);
     await sleep(800);
     const choice = await waitFor(() => modeChoice(mode), 5000);
@@ -170,11 +173,34 @@
       press(one);
       await sleep(400);
     }
+    if (ratioRe && !aspectOk()) await chooseAspect(ratioRe, pill);
     await closeMenus();
     await sleep(500);
-    if (isMode() && single()) return { ok: true, text: pillText() };
+    if (isMode() && single()) {
+      if (!aspectOk()) return { ok: true, text: pillText(), aspectError: `Could not set the frame to ${aspect} (Flow shows "${pillText()}"): choose ${aspect} by hand in Flow.` };
+      return { ok: true, text: pillText() };
+    }
     const want = mode === 'video' ? 'Video x1' : 'Image x1';
     return { ok: false, text: pillText(), error: `Could not set Flow to ${want} (it shows "${pillText()}"). Choose it by hand in Flow, then start again.` };
+  }
+
+  /** In the open settings panel: the frame choice (9:16, 1:1…), opening its list first if needed. */
+  async function chooseAspect(ratioRe, pill) {
+    const notPill = (el) => !(pill && (pill === el || pill.contains(el)));
+    const option = () => clickables(/\d\s*:\s*\d/).filter(notPill).find((el) => ratioRe.test(norm(el.innerText || label(el)).replace(/crop_\S+|aspect_ratio/gi, '')));
+    let opt = option();
+    if (!opt) {
+      // A list showing the current frame: open it
+      const opener = clickables(/aspect_ratio|crop_|Tỷ lệ|khung hình|Aspect|\d\s*:\s*\d/i).filter(notPill)[0];
+      if (opener) {
+        press(opener);
+        opt = await waitFor(option, 3000);
+      }
+    }
+    if (opt) {
+      press(opt);
+      await sleep(600);
+    }
   }
 
   function checkSettings() {

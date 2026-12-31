@@ -55,10 +55,31 @@ export function commentFor(link: string, kind: PostKind = 'photo'): string {
   return `https://l.facebook.com/l.php?u=${base}${base.includes('?') ? '&' : '?'}utm_source=${kind === 'video' ? 're' : 'im'}`;
 }
 
+/** Re-encodes a picture as JPEG (quality 0.92) in the page. */
+async function toJpeg(bytes: Uint8Array): Promise<Uint8Array> {
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/webp' }));
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('Could not turn the WebP picture into a JPEG');
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 async function mediaFile(path: string, mime: string, index: number) {
   const res = await fetch(`/media/${path.split('/').map(encodeURIComponent).join('/')}`, { credentials: 'include' });
   if (!res.ok) throw new Error(`Could not read a file of the app (HTTP ${res.status})`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bytes: Uint8Array = new Uint8Array(await res.arrayBuffer());
+  // Business Suite's bulk tool refuses WebP (the AI images): hand it a JPEG
+  if (mime === 'image/webp') {
+    bytes = await toJpeg(bytes);
+    mime = 'image/jpeg';
+  }
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   const ext = mime.includes('video') ? 'mp4' : (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg');

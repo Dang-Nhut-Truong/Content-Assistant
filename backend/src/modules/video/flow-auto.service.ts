@@ -1,4 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { postLanguages } from '../collector/post-language.js';
+import { videoPromptFor } from '../settings/video-prompt.js';
 import { readFile } from 'node:fs/promises';
 import { prisma } from '../../lib/prisma.js';
 import { notify, refresh } from '../../lib/realtime.js';
@@ -201,18 +203,31 @@ export async function extNext(run: { id: string; collectJobId: string | null }) 
       continue;
     }
     await recomputeStatus(next.postId).catch(() => undefined);
+    // The country in the prompt follows the language the post is translated into
+    const prompt = videoPromptFor(next.prompt, await postLanguage(next.postId, run.collectJobId));
+    if (prompt !== next.prompt) await prisma.generatedVideo.update({ where: { id: next.id }, data: { prompt } });
     const ext = next.image.mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
     return {
       done: false as const,
       videoId: next.id,
       postId: next.postId,
-      prompt: next.prompt,
+      prompt,
       /** The Flow project of an earlier try: the extension looks for the video there first. */
       flowUrl: next.flowUrl ?? null,
       image: { url: publicMediaUrl(next.image.storagePath), name: `fca-${next.id}.${ext}`, mimeType: next.image.mimeType },
     };
   }
   return { done: true as const };
+}
+
+/** The language the post is translated into: the running collection's target if it brought the post, else see postLanguages. */
+async function postLanguage(postId: string, collectJobId: string | null) {
+  const known = await prisma.translation.count({ where: { postId } });
+  if (!known && collectJobId) {
+    const job = await prisma.collectJob.findUnique({ where: { id: collectJobId }, select: { targetLanguage: true } });
+    if (job) return job.targetLanguage;
+  }
+  return (await postLanguages([postId])).get(postId) ?? 'fi';
 }
 
 /** What the extension is doing right now (shown in the app while the run goes). */

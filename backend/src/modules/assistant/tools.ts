@@ -55,6 +55,8 @@ export const declarations: FunctionDeclaration[] = [
       has_video: { type: 'boolean', description: 'true = has a ready video; false = no ready video' },
       video_failed: { type: 'boolean', description: 'true = no ready video and the last try failed' },
       video_queued: { type: 'boolean', description: 'true = a video is waiting or being made' },
+      ai_image: { type: 'boolean', description: 'true = has an AI image (remade by Gemini or Flow, "ảnh AI" / "remade"); false = original images only' },
+      image_queued: { type: 'boolean', description: 'true = an image is waiting in the Image queue to be remade' },
       wp_status: { type: 'string', enum: ['PUBLISHED', 'FAILED', 'QUEUED', 'PENDING', 'NONE'], description: 'WordPress article state' },
       has_article_link: { type: 'boolean' },
       search: { type: 'string', description: 'Words in the caption' },
@@ -143,6 +145,10 @@ async function findPosts(a: Record<string, unknown>): Promise<ToolResult> {
   if (hasVideo === false) and.push({ videos: { none: { status: 'READY' } } });
   if (bool(a.video_failed) === true) and.push({ videos: { none: { status: { in: ['READY', 'PENDING', 'GENERATING'] } }, some: { status: 'FAILED' } } });
   if (bool(a.video_queued) === true) and.push({ videos: { some: { status: { in: ['PENDING', 'GENERATING'] } } } });
+  const ai = bool(a.ai_image);
+  if (ai === true) and.push({ images: { some: { remadeAt: { not: null } } } });
+  if (ai === false) and.push({ images: { none: { remadeAt: { not: null } } } });
+  if (bool(a.image_queued) === true) and.push({ images: { some: { geminiQueued: true } } });
   const wp = str(a.wp_status);
   if (wp) and.push(wp === 'NONE' ? { wpStatus: null } : { wpStatus: wp });
   const link = bool(a.has_article_link);
@@ -166,6 +172,7 @@ async function findPosts(a: Record<string, unknown>): Promise<ToolResult> {
         wpStatus: true,
         source: { select: { name: true } },
         videos: { select: { status: true } },
+        images: { where: { remadeAt: { not: null } }, select: { id: true }, take: 1 },
       },
     }),
   ]);
@@ -181,6 +188,7 @@ async function findPosts(a: Record<string, unknown>): Promise<ToolResult> {
         collected: localTime(r.collectedAt),
         video: videoState(r.videos),
         wordpress: r.wpStatus ?? 'none',
+        ai_image: r.images.length > 0,
       })),
     },
   };

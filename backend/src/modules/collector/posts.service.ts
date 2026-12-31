@@ -11,6 +11,9 @@ import { captionHash, imageHash } from '../../lib/dedupe.js';
 import { STOPPED_MESSAGE, stopPost } from '../../lib/post-queue.js';
 import { refresh } from '../../lib/realtime.js';
 import { countryOf, imagePromptFor } from '../settings/image-prompt.js';
+import { postLanguages } from './post-language.js';
+import sharp from 'sharp';
+import { readFile, writeFile } from 'node:fs/promises';
 
 type CreateInput = z.infer<typeof postFieldsSchema>;
 type UpdateInput = z.infer<typeof updatePostSchema>;
@@ -301,10 +304,9 @@ export async function deleteImage(postId: string, imageId: string, userId?: stri
   await logHistory({ postId, entityType: 'image', entityId: imageId, action: 'image_deleted', message: `Image "${image.originalName}" deleted`, userId });
 }
 
-/** The language the post is translated to: its newest translation, else Finnish. */
+/** The language the post is translated to (see postLanguages). */
 async function postLanguage(postId: string) {
-  const t = await prisma.translation.findFirst({ where: { postId }, orderBy: { createdAt: 'desc' }, select: { targetLanguage: true } });
-  return (t?.targetLanguage || 'fi').split('-')[0];
+  return (await postLanguages([postId])).get(postId) ?? 'fi';
 }
 
 /** The prompt to remake an image by hand (Gemini / Flow): people, setting and flag of the post's language. */
@@ -312,6 +314,21 @@ export async function remakePrompt(postId: string, language?: string) {
   if (!(await prisma.contentPost.findUnique({ where: { id: postId }, select: { id: true } }))) throw notFound('Post');
   const lang = language || (await postLanguage(postId));
   return { language: lang, country: countryOf(lang), prompt: imagePromptFor(lang) };
+}
+
+/**
+ * Remade images come as WebP (Flow, Gemini), which Facebook's bulk tool and many apps refuse:
+ * the upload is re-encoded in place as a JPEG (quality 92, white background).
+ */
+async function webpToJpeg(file: Express.Multer.File) {
+  const input = await readFile(file.path);
+  const meta = await sharp(input).metadata().catch(() => null);
+  if (meta?.format !== 'webp') return;
+  const jpeg = await sharp(input).flatten({ background: '#ffffff' }).jpeg({ quality: 92, mozjpeg: true }).toBuffer();
+  await writeFile(file.path, jpeg);
+  file.mimetype = 'image/jpeg';
+  file.size = jpeg.length;
+  file.originalname = file.originalname.replace(/\.webp$/i, '') + '.jpg';
 }
 
 /**
@@ -325,6 +342,7 @@ export async function replaceImage(postId: string, imageId: string, file: Expres
     throw notFound('Image');
   }
   if (!file) throw badRequest('No image file received');
+  await webpToJpeg(file);
   const stored = await persistUpload(file, 'images');
   const updated = await prisma.contentImage.update({ where: { id: imageId }, data: { storagePath: stored.storagePath, mimeType: stored.mimeType, size: stored.size, originalName: stored.originalName, remadeAt: new Date(), geminiQueued: false } });
   await deleteStoredFile(image.storagePath);

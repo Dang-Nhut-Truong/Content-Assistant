@@ -150,6 +150,10 @@ function VideoPrompt() {
         description="Pasted into Flow for every video, with the post's image. Flow's own settings (Video, 9:16, 360p, 4 s, x1) are used as you set them in Flow."
       />
       <CardBody className="space-y-3">
+        <p className="text-xs text-slate-500">
+          The country follows the language each post is translated into. Use <code>{'{country}'}</code>, <code>{'{adjective}'}</code>, <code>{'{language}'}</code> (or <code>{'{COUNTRY}'}</code>… in capitals),{' '}
+          <code>{'{flag_design}'}</code>, <code>{'{flag_short}'}</code>, <code>{'{settings}'}</code>, <code>{'{cities}'}</code>: they become e.g. Italy, Italian, the Italian flag…
+        </p>
         <textarea className="field min-h-64 w-full font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste your Flow prompt here" />
         <div className="flex items-center gap-3">
           <Button size="sm" loading={save.isPending} disabled={!text.trim() || text === (current?.prompt ?? '')} onClick={() => save.mutate()}>Save prompt</Button>

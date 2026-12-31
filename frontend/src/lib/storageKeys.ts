@@ -9,3 +9,6 @@ export const PICKED_POSTS_KEY = 'fca.pickedPosts';
 
 /** localStorage: the Assistant conversation (Gemini history + what is shown). */
 export const ASSISTANT_CHAT_KEY = 'fca.assistant.chat';
+
+/** sessionStorage: the user's selection on the picked list, so a reload keeps it. */
+export const PICKED_SELECTION_KEY = 'fca.pickedPosts.selection';

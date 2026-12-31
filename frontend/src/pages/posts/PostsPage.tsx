@@ -3,17 +3,30 @@ import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { FillBusinessSuiteModal } from '@/components/facebook/FillBusinessSuiteModal';
-import { CalendarClock, CircleStop, Sparkles, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
+import { CalendarClock, CircleStop, Languages, Sparkles, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
 import { FlowVideoBar, FLOW_STATUS_KEY } from '@/components/videos/FlowVideoBar';
 import { makeVideos } from '@/lib/flowVideo';
-import { PICKED_POSTS_KEY } from '@/lib/storageKeys';
+import { translateInBrowser } from '@/lib/browserTranslator';
+import { translateAndPublish } from '@/lib/publishInBrowser';
+import { useTranslators } from '@/hooks/useTranslators';
+import { PICKED_POSTS_KEY, PICKED_SELECTION_KEY } from '@/lib/storageKeys';
 import { Button, Card, EmptyState, PageHeader, Pagination, QueryState, SearchInput, StatusBadge, useConfirm } from '@/components/ui';
 import { useUrlState } from '@/hooks/useUrlState';
 import { TranslationRing } from '@/components/translations/TranslationRing';
 import { WpStatusBadge } from '@/components/wordpress/WpStatusBadge';
 import { formatDate, truncate } from '@/lib/format';
 import { errorMessage, get, post } from '@/services/api';
-import type { Paged, PostListItem, Source } from '@/types';
+import type { Paged, PostDetail, PostListItem, Source } from '@/types';
+
+/** All the picked posts, or the choice the user made on this same list before a reload. */
+function firstSelection(pickedIds: string[] | null): Set<string> {
+  if (!pickedIds) return new Set();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(PICKED_SELECTION_KEY) ?? 'null') as { of: string; ids: string[] } | null;
+    if (saved && saved.of === pickedIds.join(',')) return new Set(saved.ids);
+  } catch { /* use the picked posts */ }
+  return new Set(pickedIds);
+}
 
 export function PostsPage() {
   const [f, setF] = useUrlState({ search: '', sourceId: '', media: '', day: '', page: '1', picked: '' });
@@ -48,9 +61,54 @@ export function PostsPage() {
 
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Picked by the Assistant: all selected when opened, then the user's own choice
+  const [selected, setSelected] = useState<Set<string>>(() => firstSelection(pickedIds));
   const [busy, setBusy] = useState(false);
   const [fbOpen, setFbOpen] = useState(false);
+  const translators = useTranslators();
+  const [progress, setProgress] = useState<string | null>(null);
+
+  /**
+   * Translates the caption (if not yet translated) and publishes the article on WordPress (if not yet
+   * published) of each post, one after the other, with Chrome's translator in this page.
+   */
+  const translatePublish = async (ids: string[]) => {
+    setBusy(true);
+    let captions = 0, published = 0;
+    const failed: string[] = [];
+    try {
+      for (const [i, id] of ids.entries()) {
+        const step = `${i + 1}/${ids.length}`;
+        try {
+          const d = await get<PostDetail>(`/posts/${id}`);
+          const source = d.collectSettings?.language ?? d.originalLanguage;
+          const target = d.collectSettings?.targetLanguage ?? 'fi';
+          const hasCaption = d.translations.some((t) => t.kind === 'CAPTION' && t.targetLanguage.slice(0, 2) === target.slice(0, 2) && t.status !== 'FAILED' && t.status !== 'REJECTED');
+          if (!hasCaption && d.originalCaption.trim()) {
+            setProgress(`${step} · translating the caption…`);
+            const [text] = await translateInBrowser([d.originalCaption], { source, target });
+            await post(`/translations/caption/${id}`, { engine: translators.engine, targetLanguage: target, text });
+            captions++;
+          }
+          const busyWp = d.wpStatus === 'PENDING' || d.wpStatus === 'QUEUED';
+          if (d.articleUrl && d.wpStatus !== 'PUBLISHED' && !busyWp) {
+            await translateAndPublish(id, { source, target, onStatus: (s) => setProgress(`${step} · ${s}`) });
+            published++;
+          }
+        } catch (err) {
+          failed.push(errorMessage(err));
+        }
+        refresh();
+      }
+      toast.success(`Captions translated: ${captions} · articles sent to WordPress: ${published}`, {
+        description: failed.length ? `${failed.length} failed: ${[...new Set(failed)].slice(0, 3).join(' · ')}` : undefined,
+        duration: failed.length ? 15000 : 5000,
+      });
+    } finally {
+      setProgress(null);
+      setBusy(false);
+    }
+  };
   const queueGemini = async (postIds: string[]) => {
     try {
       const r = await post<{ queued: number }>('/gemini-queue', { postIds });
@@ -59,9 +117,10 @@ export function PostsPage() {
       toast.error(errorMessage(err));
     }
   };
+  // The user's choice on a picked list is kept in this tab, so a reload does not tick everything again
   useEffect(() => {
-    if (pickedIds) setSelected(new Set(pickedIds));
-  }, [pickedIds]);
+    if (pickedIds) sessionStorage.setItem(PICKED_SELECTION_KEY, JSON.stringify({ of: pickedIds.join(','), ids: [...selected] }));
+  }, [pickedIds, selected]);
   const items = query.data?.items ?? [];
   const isRunning = (p: PostListItem) => p.captionStatus === 'PENDING' || p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED';
   const anyRunning = items.some(isRunning);
@@ -177,6 +236,9 @@ export function PostsPage() {
         {selected.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-brand-50/60 px-4 py-2 text-sm">
             <span className="font-medium text-slate-700">{selected.size} selected</span>
+            <Button size="sm" icon={<Languages className="size-3.5" />} disabled={busy || !translators.available} loading={Boolean(progress)} onClick={() => void translatePublish([...selected])} title={translators.available ? 'Translate the captions not yet translated and publish the articles not yet on WordPress (Chrome translator, one post at a time)' : 'Needs Chrome 138 or newer'}>
+              {progress ?? 'Translate & publish'}
+            </Button>
             <Button size="sm" icon={<Clapperboard className="size-3.5" />} disabled={busy} onClick={() => video([...selected])} title="Make one video per post on Google Flow, from its first image">
               Make videos
             </Button>

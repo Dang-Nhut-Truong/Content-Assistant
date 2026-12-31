@@ -7,7 +7,7 @@ import { Button, Card, PageHeader } from '@/components/ui';
 import { FLOW_STATUS_KEY } from '@/components/videos/FlowVideoBar';
 import { useTranslators } from '@/hooks/useTranslators';
 import { makeVideos, startFlowRun } from '@/lib/flowVideo';
-import { ASSISTANT_CHAT_KEY, MAKE_VIDEOS_KEY, PICKED_POSTS_KEY, WP_SITE_KEY } from '@/lib/storageKeys';
+import { ASSISTANT_CHAT_KEY, MAKE_VIDEOS_KEY, PICKED_POSTS_KEY, PICKED_SELECTION_KEY, WP_SITE_KEY } from '@/lib/storageKeys';
 import { errorMessage, get, post } from '@/services/api';
 import { sendToExtension } from '@/pages/posts/AutoCollectPanel';
 import type { CollectJob, WordPressSite } from '@/types';
@@ -224,6 +224,8 @@ function ActionCard({ action, onDone }: { action: Action & { done?: string }; on
   if (action.type === 'posts') {
     const open = () => {
       sessionStorage.setItem(PICKED_POSTS_KEY, JSON.stringify(action.postIds));
+      // A fresh open selects all the picked posts again (forget the last choice on this list)
+      sessionStorage.removeItem(PICKED_SELECTION_KEY);
       navigate('/posts?picked=1');
     };
     return (

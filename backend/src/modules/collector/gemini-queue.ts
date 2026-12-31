@@ -6,6 +6,7 @@ import { refresh } from '../../lib/realtime.js';
 import { body, idParam } from '../../middleware/validate.js';
 import { notFound } from '../../utils/http-error.js';
 import { countryOf, imagePromptFor } from '../settings/image-prompt.js';
+import { postLanguages } from './post-language.js';
 
 /**
  * The Gemini queue: collected images waiting to be remade by hand on Gemini (free, on the web). The
@@ -14,13 +15,8 @@ import { countryOf, imagePromptFor } from '../settings/image-prompt.js';
  */
 export const geminiQueueRouter = Router();
 
-/** The language each post is translated to (its newest translation, else Finnish). */
-async function languages(postIds: string[]) {
-  const rows = await prisma.translation.findMany({ where: { postId: { in: postIds } }, orderBy: { createdAt: 'desc' }, select: { postId: true, targetLanguage: true } });
-  const map = new Map<string, string>();
-  for (const r of rows) if (r.postId && !map.has(r.postId)) map.set(r.postId, r.targetLanguage.split('-')[0]);
-  return map;
-}
+/** The language each post is translated to (see postLanguages). */
+const languages = (postIds: string[]) => postLanguages(postIds);
 
 export async function queueList() {
   const images = await prisma.contentImage.findMany({
