@@ -227,69 +227,53 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                 <p className="text-sm text-red-600">This browser has no built-in translator: update Chrome to version 138 or newer.</p>
               )}
 
-              <label className="flex items-start gap-2 text-sm text-slate-700">
-                <input type="checkbox" className="mt-0.5 size-4 rounded border-slate-300" checked={form.requireArticle} onChange={(e) => set({ requireArticle: e.target.checked })} />
-                <span>Only posts with a news link</span>
-              </label>
+              <div className="grid gap-2 text-sm text-slate-700">
+                <label className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer">
+                  <input type="checkbox" className="size-4 rounded border-slate-300" checked={form.requireArticle} onChange={(e) => set({ requireArticle: e.target.checked })} />
+                  <span>Only posts with a news link</span>
+                </label>
 
-              <div className="rounded-lg border border-slate-200 p-3">
                 {wpSites.isLoading ? null : wpSite ? (
-                  <label className="flex items-start gap-2 text-sm text-slate-700">
-                    <input type="checkbox" className="mt-0.5 size-4 rounded border-slate-300" checked={publish && form.requireArticle} disabled={!form.requireArticle} onChange={(e) => setPublish(e.target.checked)} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <Globe className="size-4 text-slate-400" /> Publish on WordPress
-                        {(wpSites.data?.length ?? 0) > 1 ? (
-                          <select className="field h-8 w-auto py-0 text-xs" value={wpSite.id} onChange={(e) => { setWpSiteId(e.target.value); localStorage.setItem(WP_SITE_KEY, e.target.value); }}>
-                            {wpSites.data!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                          </select>
-                        ) : (
-                          <strong>{wpSite.name}</strong>
-                        )}
-                      </span>
-                      {!form.requireArticle && <span className="block text-slate-500">Needs &quot;Only posts with a news link&quot;.</span>}
-                    </span>
+                  <label className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer">
+                    <input type="checkbox" className="size-4 rounded border-slate-300" checked={publish && form.requireArticle} disabled={!form.requireArticle} onChange={(e) => setPublish(e.target.checked)} />
+                    <Globe className="size-4 text-slate-400" /> Publish on WordPress
+                    {(wpSites.data?.length ?? 0) > 1 ? (
+                      <select className="field h-7 w-auto py-0 text-xs" value={wpSite.id} onChange={(e) => { setWpSiteId(e.target.value); localStorage.setItem(WP_SITE_KEY, e.target.value); }}>
+                        {wpSites.data!.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      </select>
+                    ) : (
+                      <strong>{wpSite.name}</strong>
+                    )}
+                    {!form.requireArticle && <span className="text-xs text-slate-400">(needs a news link)</span>}
                   </label>
                 ) : (
-                  <p className="flex items-center gap-2 text-sm text-slate-500">
+                  <p className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 text-slate-500">
                     <Globe className="size-4" /> To publish, <Link className="font-medium text-brand-600 underline" to="/wordpress">connect WordPress</Link> first.
                   </p>
                 )}
+
+                <label className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer" title="The images wait in the Gemini queue to be remade; the prompt follows the language you translate to.">
+                  <input
+                    type="checkbox"
+                    className="size-4 rounded border-slate-300"
+                    checked={geminiQueue}
+                    onChange={(e) => { setGeminiQueue(e.target.checked); localStorage.setItem(GEMINI_QUEUE_KEY, e.target.checked ? '1' : '0'); }}
+                  />
+                  <Sparkles className="size-4 text-slate-400" /> Queue the images for Gemini
+                  {geminiQueue && <Link className="text-xs font-medium text-brand-600 underline" to="/gemini">open queue</Link>}
+                </label>
+
+                <label className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 transition-colors hover:border-brand-300 hover:bg-brand-50/40 cursor-pointer" title="One video per post, from its first image. Flow opens in its own window: keep it open, logged in to the account with credits.">
+                  <input
+                    type="checkbox"
+                    className="size-4 rounded border-slate-300"
+                    checked={makeVideos}
+                    onChange={(e) => { setMakeVideos(e.target.checked); localStorage.setItem(MAKE_VIDEOS_KEY, e.target.checked ? '1' : '0'); }}
+                  />
+                  <Clapperboard className="size-4 text-slate-400" /> Also make a video on Google Flow
+                  {makeVideos && <span className="text-xs text-slate-400">(keep the Flow window open)</span>}
+                </label>
               </div>
-
-              <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 rounded border-slate-300"
-                  checked={geminiQueue}
-                  onChange={(e) => { setGeminiQueue(e.target.checked); localStorage.setItem(GEMINI_QUEUE_KEY, e.target.checked ? '1' : '0'); }}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2"><Sparkles className="size-4 text-slate-400" /> Queue the images for Gemini</span>
-                  {geminiQueue && (
-                    <span className="block text-xs text-slate-500">
-                      The images are saved as collected and wait in <Link className="font-medium text-brand-600 underline" to="/gemini">Gemini queue</Link>: remake them there one after the other (copy, paste, next). The prompt follows the language you translate to.
-                    </span>
-                  )}
-                </span>
-              </label>
-
-              <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 rounded border-slate-300"
-                  checked={makeVideos}
-                  onChange={(e) => { setMakeVideos(e.target.checked); localStorage.setItem(MAKE_VIDEOS_KEY, e.target.checked ? '1' : '0'); }}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2"><Clapperboard className="size-4 text-slate-400" /> Also make a video on Google Flow</span>
-                  {makeVideos && (
-                    <span className="block text-xs text-slate-500">
-                      One video per post, from its first image. Flow opens in its own window: keep it open, logged in to the account with credits.
-                    </span>
-                  )}
-                </span>
-              </label>
 
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" icon={<Play className="size-4" />} loading={start.isPending} disabled={!extension || running}>
