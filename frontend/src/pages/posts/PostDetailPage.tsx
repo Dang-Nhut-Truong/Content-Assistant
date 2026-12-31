@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, CircleStop, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Wand2, AlertTriangle, CheckCircle2, CircleStop, Clock, Download, ExternalLink, FileText, ImagePlus, Loader2, PackageCheck, Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, CopyButton, PageHeader, QueryState, StatusBadge, WorkflowBadge, useConfirm } from '@/components/ui';
 import { HistoryList } from '@/components/layout/HistoryList';
 import { WorkflowSteps } from '@/components/layout/WorkflowSteps';
@@ -12,7 +12,9 @@ import type { ContentImage, PostDetail } from '@/types';
 import { EditPostModal } from './EditPostModal';
 import { PostCaptionSection } from './PostCaptionSection';
 import { PostVideoSection } from './PostVideoSection';
+import { RemakeImageModal } from './RemakeImageModal';
 import { FacebookScheduleSection } from '@/components/facebook/FacebookScheduleSection';
+import { commentFor, type PostKind } from '@/components/facebook/facebookSchedule';
 import { BuildPackageButton } from '@/pages/packages/BuildPackageButton';
 import { useTranslators } from '@/hooks/useTranslators';
 import { translateAndPublish } from '@/lib/publishInBrowser';
@@ -34,6 +36,7 @@ function PostDetailView({ post }: { post: PostDetail }) {
   const confirm = useConfirm();
   const [editOpen, setEditOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [remaking, setRemaking] = useState<ContentImage | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ['post', post.id] });
 
   const addImages = useMutation({
@@ -112,6 +115,14 @@ function PostDetailView({ post }: { post: PostDetail }) {
         {/* 1. Caption in the chosen language */}
         <PostCaptionSection post={post} />
 
+        <RemakeImageModal
+          postId={post.id}
+          image={remaking}
+          fileName={remaking ? imageFileName(post, remaking, Math.max(0, post.images.findIndex((i) => i.id === remaking.id))) : ''}
+          onClose={() => setRemaking(null)}
+          onDone={refresh}
+        />
+
         {/* 2. Images */}
         <Card>
           <CardHeader
@@ -141,6 +152,7 @@ function PostDetailView({ post }: { post: PostDetail }) {
                       <a href={img.url} download={imageFileName(post, img, i)} className="flex-1">
                         <Button size="sm" className="w-full" icon={<Download className="size-3.5" />}>Download</Button>
                       </a>
+                      <Button size="sm" variant="secondary" icon={<Wand2 className="size-3.5" />} onClick={() => setRemaking(img)} title="Remake this image on Gemini and replace it" aria-label="Remake on Gemini" />
                       <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5 text-red-500" />} onClick={() => removeImage(img.id)} aria-label="Delete image" />
                     </figcaption>
                   </figure>
@@ -153,16 +165,21 @@ function PostDetailView({ post }: { post: PostDetail }) {
         {/* 3. Video made on Google Flow */}
         <PostVideoSection post={post} step={<StepNumber n={3} />} onChange={refresh} />
 
-        {/* 4. Article published on WordPress */}
+        {/* 4. Facebook comment: the article link tagged for a photo post or a reel */}
+        {post.wpStatus === 'PUBLISHED' && post.wpLink && (
+          <CommentLinks key={hasReadyVideo(post) ? 'video' : 'photo'} link={post.wpLink} initial={hasReadyVideo(post) ? 'video' : 'photo'} />
+        )}
+
+        {/* 5. Article published on WordPress */}
         {articleUrl && <WordPressSection post={post} onChange={refresh} />}
 
-        {/* Scheduled on the Facebook Page through Make.com */}
+        {/* Scheduled on the Facebook Pages through Business Suite */}
         <FacebookScheduleSection postId={post.id} />
 
-        {/* 5. News article link */}
+        {/* 6. News article link */}
         <Card>
           <CardHeader
-            title={<span className="flex items-center gap-2"><StepNumber n={5} /> News article</span>}
+            title={<span className="flex items-center gap-2"><StepNumber n={6} /> News article</span>}
             description="The full-story link found under the Facebook post"
             actions={post.article && <StatusBadge status={post.article.status} />}
           />
@@ -279,7 +296,7 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
   return (
     <Card>
       <CardHeader
-        title={<span className="flex items-center gap-2"><StepNumber n={4} /> WordPress article</span>}
+        title={<span className="flex items-center gap-2"><StepNumber n={5} /> WordPress article</span>}
         description="The news article, translated and published on your WordPress site"
       />
       <CardBody className="space-y-3 text-sm">
@@ -312,6 +329,44 @@ function WordPressSection({ post, onChange }: { post: PostDetail; onChange: () =
             {progress && <span className="flex items-center gap-1.5 text-slate-500"><Loader2 className="size-3.5 animate-spin" /> {progress}</span>}
           </div>
         )}
+      </CardBody>
+    </Card>
+  );
+}
+
+const hasReadyVideo = (post: PostDetail) => post.videos.some((v) => v.status === 'READY');
+
+/** The Facebook comment for this article, ready to copy: photo posts (?utm_source=im) or reels (?utm_source=re). Posts with a video open on Reel. */
+function CommentLinks({ link, initial }: { link: string; initial: PostKind }) {
+  const [kind, setKind] = useState<PostKind>(initial);
+  const text = commentFor(link, kind);
+  const tab = (k: PostKind, label: string) => (
+    <button
+      type="button"
+      onClick={() => setKind(k)}
+      className={`rounded-md px-3 py-1 text-sm font-medium ${kind === k ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <Card>
+      <CardHeader
+        title={<span className="flex items-center gap-2"><StepNumber n={4} /> Facebook comment</span>}
+        description="The article link through l.facebook.com: ?utm_source=im for a photo post, ?utm_source=re for a reel"
+        actions={
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+            {tab('photo', 'Photo post')}
+            {tab('video', 'Reel')}
+          </div>
+        }
+      />
+      <CardBody className="text-sm">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+          <span className="min-w-0 flex-1 select-all break-all font-medium text-brand-600">{text}</span>
+          <CopyButton text={text} />
+        </div>
       </CardBody>
     </Card>
   );

@@ -69,6 +69,17 @@ postsRouter.put('/:id/images/order', async (req, res) => {
   res.json({ ok: true });
 });
 
+/** The prompt to remake this post's images by hand (people / setting / flag of its language). */
+postsRouter.get('/:id/remake-prompt', async (req, res) => {
+  const lang = typeof req.query.language === 'string' && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(req.query.language) ? req.query.language : undefined;
+  res.json(await service.remakePrompt(idParam(req), lang));
+});
+
+/** multipart/form-data: image — replaces the image's file with a remade one */
+postsRouter.put('/:id/images/:imageId', imageUpload.single('image'), async (req, res) => {
+  res.json(await service.replaceImage(idParam(req), idParam(req, 'imageId'), req.file, req.user?.id));
+});
+
 postsRouter.delete('/:id/images/:imageId', async (req, res) => {
   await service.deleteImage(idParam(req), idParam(req, 'imageId'), req.user?.id);
   res.status(204).end();

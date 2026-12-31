@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Clapperboard, Square, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Download, ExternalLink, Globe, Languages, Loader2, Play, Puzzle, Clapperboard, Sparkles, Square, Trash2, XCircle } from 'lucide-react';
 import { Badge, Button, Card, CardBody, CardHeader, CopyButton, Field, useConfirm } from '@/components/ui';
 import { useTranslators } from '@/hooks/useTranslators';
 import { TARGET_LANGUAGES, timeAgo } from '@/lib/format';
@@ -10,6 +10,8 @@ import type { Tone } from '@/lib/status';
 import { del, errorMessage, get, post } from '@/services/api';
 import type { CollectJob, CollectJobStatus, Source, WordPressSite } from '@/types';
 import { MAKE_VIDEOS_KEY, WP_SITE_KEY } from '@/lib/storageKeys';
+
+const GEMINI_QUEUE_KEY = 'fca.collect.geminiQueue';
 import { translateAndPublish } from '@/lib/publishInBrowser';
 import { FlowVideoBar } from '@/components/videos/FlowVideoBar';
 
@@ -79,6 +81,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
   const wpSites = useQuery({ queryKey: ['wordpress', 'sites'], queryFn: () => get<WordPressSite[]>('/wordpress/sites') });
   const [publish, setPublish] = useState(true);
   const [makeVideos, setMakeVideos] = useState(() => localStorage.getItem(MAKE_VIDEOS_KEY) === '1');
+  const [geminiQueue, setGeminiQueue] = useState(() => localStorage.getItem(GEMINI_QUEUE_KEY) === '1');
   const [wpSiteId, setWpSiteId] = useState(() => localStorage.getItem(WP_SITE_KEY) ?? '');
   const wpSite = wpSites.data?.find((s) => s.id === wpSiteId) ?? wpSites.data?.[0];
 
@@ -109,6 +112,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
         translator: engine,
         wpSiteId: willPublish ? wpSite!.id : null,
         makeVideos,
+        geminiQueue,
       });
       try {
         await sendToExtension(job, token);
@@ -252,6 +256,23 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                   </p>
                 )}
               </div>
+
+              <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-4 rounded border-slate-300"
+                  checked={geminiQueue}
+                  onChange={(e) => { setGeminiQueue(e.target.checked); localStorage.setItem(GEMINI_QUEUE_KEY, e.target.checked ? '1' : '0'); }}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2"><Sparkles className="size-4 text-slate-400" /> Queue the images for Gemini</span>
+                  {geminiQueue && (
+                    <span className="block text-xs text-slate-500">
+                      The images are saved as collected and wait in <Link className="font-medium text-brand-600 underline" to="/gemini">Gemini queue</Link>: remake them there one after the other (copy, paste, next). The prompt follows the language you translate to.
+                    </span>
+                  )}
+                </span>
+              </label>
 
               <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
                 <input

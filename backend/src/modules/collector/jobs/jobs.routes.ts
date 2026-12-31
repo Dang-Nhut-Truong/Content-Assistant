@@ -91,6 +91,6 @@ extensionRouter.post('/:id/mark', async (req, res) => {
 
 extensionRouter.post('/:id/finish', async (req, res) => {
   const job = await service.authorizeExtension(idParam(req), token(req));
-  const { error, walk } = body(req, extFinishSchema);
-  res.json(await service.extFinish(job, error, walk));
+  const { error, walk, note } = body(req, extFinishSchema);
+  res.json(await service.extFinish(job, error, walk, note));
 });

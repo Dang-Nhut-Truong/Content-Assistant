@@ -16,6 +16,7 @@ import { collectJobsRouter, extensionRouter } from './modules/collector/jobs/job
 import { collectorRouter, postsRouter } from './modules/collector/posts.routes.js';
 import { packagesRouter } from './modules/content-package/package.routes.js';
 import { facebookRouter } from './modules/facebook/facebook.routes.js';
+import { geminiQueueRouter } from './modules/collector/gemini-queue.js';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { settingsRouter } from './modules/settings/settings.routes.js';
 import { sourcesRouter } from './modules/sources/sources.routes.js';
@@ -75,6 +76,7 @@ export function createApp() {
   api.use('/wordpress', wordpressRouter);
   api.use('/assistant', assistantRouter);
   api.use('/facebook', facebookRouter);
+  api.use('/gemini-queue', geminiQueueRouter);
   api.get('/notices', (_req, res) => res.json(recentNotices()));
   app.use('/api', api);
   app.use('/api', notFoundHandler);

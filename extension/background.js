@@ -716,6 +716,7 @@ async function openNewProject(run, tabId) {
   const p = await flowCall(tabId, 'newProject');
   if (!p?.ok) throw new Error(p?.error || 'Could not open a new Flow project');
   await sleep(between(2000, 3500));
+  await flowCall(tabId, 'setMode', { mode: 'video' }).catch(() => null);
   const settings = await flowCall(tabId, 'checkSettings');
   if (!settings?.ok) return { stop: settings?.error || 'Check the video settings in Flow', requeue: true };
   return null;
@@ -990,3 +991,130 @@ async function fillMeta(job) {
     : 'Check each video and its time, then press “Đăng”. Back in the app, press “I posted them”. Once each post is live, add its comment.';
   await metaCall(tab.id, 'showPanel', { title, rows, notes });
 }
+
+// ─── Gemini queue: fill gemini.google.com (the user presses send and "Save to app") ─────────────
+
+const GEMINI_ORIGIN = 'https://gemini.google.com';
+let geminiAppTabId = null;
+
+async function geminiCall(tabId, fn, arg) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['gemini.js'] });
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (name, a) => window.__fcaGemini[name](a),
+    args: [fn, arg ?? {}],
+  });
+  if (!res) throw new Error('Could not reach the Gemini tab');
+  return res.result;
+}
+
+/** The Gemini tab already open (keeps its /u/N account), or a new one. Opens a fresh chat. */
+async function geminiTab() {
+  const tabs = await chrome.tabs.query({ url: `${GEMINI_ORIGIN}/*` });
+  const tab = tabs.find((t) => t.active) || tabs[0];
+  const account = tab ? /^https:\/\/gemini\.google\.com\/(u\/\d+\/)/.exec(tab.url || '')?.[1] || '' : '';
+  const url = `${GEMINI_ORIGIN}/${account}app`;
+  if (!tab) {
+    const created = await chrome.tabs.create({ url, active: true });
+    await loadUrl(created.id);
+    return created.id;
+  }
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  await loadUrl(tab.id, url);
+  return tab.id;
+}
+
+async function geminiTabIfOpen() {
+  const tabs = await chrome.tabs.query({ url: `${GEMINI_ORIGIN}/*` });
+  return (tabs.find((t) => t.active) || tabs[0])?.id ?? null;
+}
+
+/**
+ * The app tab with the Gemini queue page. Chrome stops this worker when idle (while Gemini draws),
+ * so the tab id is kept in session storage, and looked up again if that tab is gone.
+ */
+async function geminiAppTab() {
+  if (!geminiAppTabId) geminiAppTabId = (await chrome.storage.session.get('geminiAppTabId')).geminiAppTabId ?? null;
+  if (geminiAppTabId) {
+    const tab = await chrome.tabs.get(geminiAppTabId).catch(() => null);
+    if (tab && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(tab.url || '')) return tab.id;
+  }
+  // Any tab of the app will do (every page saves); prefer the Gemini queue page
+  const tabs = await chrome.tabs.query({ url: ['http://localhost/*', 'http://127.0.0.1/*'] });
+  const tab = tabs.find((t) => /^\/gemini/.test(new URL(t.url).pathname)) || tabs[0];
+  geminiAppTabId = tab?.id ?? null;
+  if (geminiAppTabId) await chrome.storage.session.set({ geminiAppTabId });
+  return geminiAppTabId;
+}
+
+const fromApp = (sender) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(sender?.tab?.url || sender?.url || '');
+const fromGemini = (sender) => (sender?.tab?.url || '').startsWith(`${GEMINI_ORIGIN}/`);
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // From the app (bridge.js): put this image + prompt into Gemini, or show a message there
+  if (msg?.type === 'fill-gemini' && fromApp(sender)) {
+    geminiAppTabId = sender.tab?.id ?? geminiAppTabId;
+    if (geminiAppTabId) chrome.storage.session.set({ geminiAppTabId }).catch(() => {});
+    const item = msg.item;
+    if (msg.status) {
+      geminiTabIfOpen()
+        .then((id) => (id ? geminiCall(id, 'status', msg.status) : null))
+        .then(() => sendResponse({ ok: true }), (err) => sendResponse({ error: String(err?.message || err) }));
+      return true;
+    }
+    if (!item || typeof item.itemId !== 'string' || !/^data:image\//.test(item.dataUrl || '') || typeof item.prompt !== 'string') {
+      sendResponse({ error: 'Invalid Gemini request' });
+      return false;
+    }
+    (async () => {
+      const tabId = await geminiTab();
+      await sleep(1500);
+      return geminiCall(tabId, 'fill', item);
+    })().then(
+      (r) => sendResponse(r?.ok ? { ok: true, ...r } : { error: r?.error || 'Gemini was not filled' }),
+      (err) => sendResponse({ error: String(err?.message || err) }),
+    );
+    return true;
+  }
+
+  // From the Gemini page: read a picture the page itself may not read (cross-origin)
+  if (msg?.type === 'gemini-fetch' && fromGemini(sender)) {
+    let url;
+    try {
+      url = new URL(msg.url);
+    } catch {
+      sendResponse({ error: 'Bad picture address' });
+      return false;
+    }
+    if (url.protocol !== 'https:' || !/(\.googleusercontent\.com|\.google\.com|\.gstatic\.com)$/.test(url.hostname)) {
+      sendResponse({ error: 'Unexpected picture address' });
+      return false;
+    }
+    fetch(url.href, { credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('Not a picture');
+        return `data:${blob.type};base64,${await blobToBase64(blob)}`;
+      })
+      .then((dataUrl) => sendResponse({ dataUrl }), (err) => sendResponse({ error: String(err?.message || err) }));
+    return true;
+  }
+
+  // From the Gemini panel (your click): hand the picture, or a skip, to the app tab
+  if (['gemini-save', 'gemini-next', 'gemini-skip', 'gemini-saveall'].includes(msg?.type) && fromGemini(sender)) {
+    if ((msg.type === 'gemini-save' || msg.type === 'gemini-next') && !/^data:image\//.test(msg.dataUrl || '')) {
+      sendResponse({ error: 'Not a picture' });
+      return false;
+    }
+    geminiAppTab()
+      .then((appTab) => {
+        if (!appTab) throw new Error('none');
+        return chrome.tabs.sendMessage(appTab, { type: msg.type === 'gemini-save' ? 'gemini-result' : msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl });
+      })
+      .then(() => sendResponse({ ok: true }), () => sendResponse({ error: 'The app is not open: open it (localhost:5173) in this browser and keep it open' }));
+    return true;
+  }
+  return false;
+});

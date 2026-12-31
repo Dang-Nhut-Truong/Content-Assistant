@@ -17,15 +17,16 @@ interface Notice {
   at: string;
 }
 
-type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress' | 'facebook';
+type RefreshKey = 'posts' | 'collect-jobs' | 'flow' | 'wordpress' | 'facebook' | 'gemini-queue';
 
 /** Query keys to refetch for each kind of change. */
 const QUERY_KEYS: Record<RefreshKey, unknown[][]> = {
-  posts: [['posts'], ['post'], ['dashboard'], ['video-queue']],
+  posts: [['posts'], ['post'], ['dashboard'], ['video-queue'], ['gemini-queue']],
   'collect-jobs': [['collect-jobs']],
   flow: [['videos', 'auto', 'status']],
   wordpress: [['wordpress']],
   facebook: [['facebook']],
+  'gemini-queue': [['gemini-queue']],
 };
 
 const SEEN_KEY = 'fca.notices.seenAt';

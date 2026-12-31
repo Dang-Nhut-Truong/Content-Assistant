@@ -36,7 +36,7 @@ export function FacebookScheduleSection({ postId, step }: { postId: string; step
                 {r.kind === 'video' ? 'Video' : 'Photo'} on <b>{r.page?.name ?? 'a Page'}</b> · {formatDate(r.scheduledAt)}
                 {live ? <span className="text-emerald-700"> · live: add the comment</span> : null}
               </span>
-              {r.link && <CopyButton text={commentFor(r.link)} label="Copy comment" />}
+              {r.link && <CopyButton text={commentFor(r.link, r.kind)} label="Copy comment" />}
               <Button size="sm" variant="secondary" icon={<Trash2 className="size-3.5" />} loading={remove.isPending} onClick={() => remove.mutate(r.id)} title="Forget this schedule (it frees the time in the app; delete the post in Business Suite yourself)" />
             </div>
           );

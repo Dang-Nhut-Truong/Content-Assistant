@@ -96,6 +96,7 @@ export async function createJob(input: z.infer<typeof createJobSchema>, userId?:
       requireArticle: input.requireArticle,
       wpSiteId: input.wpSiteId || null,
       makeVideos: input.makeVideos,
+      geminiQueue: input.geminiQueue,
       tokenHash: hashToken(token),
       createdById: userId ?? null,
     },
@@ -276,10 +277,13 @@ export async function extAddPost(job: CollectJob, input: z.infer<typeof extPostS
   });
 
   queuePost(job, post.id, { caption: Boolean(job.autoTranslate && input.caption), article: Boolean(job.wpSiteId && input.articleUrl) });
+  if (job.geminiQueue) {
+    await prisma.contentImage.updateMany({ where: { postId: post.id }, data: { geminiQueued: true } });
+  }
   if (job.makeVideos) {
     await queueVideos([post.id], { userId: job.createdById ?? undefined }).catch((err) => console.warn('[collect] could not queue the video', post.id, err));
   }
-  refresh('posts', 'collect-jobs', ...(job.makeVideos ? (['flow'] as const) : []));
+  refresh('posts', 'collect-jobs', ...(job.makeVideos ? (['flow'] as const) : []), ...(job.geminiQueue ? (['gemini-queue'] as const) : []));
   return { status: 'created' as const, postId: post.id, done };
 }
 
@@ -324,7 +328,7 @@ export async function extSkip(job: CollectJob, reason: 'no_article' | 'empty') {
   return { status: 'skipped' as const, reason };
 }
 
-export async function extFinish(job: CollectJob, error?: string, walk?: z.infer<typeof extFinishSchema>['walk']) {
+export async function extFinish(job: CollectJob, error?: string, walk?: z.infer<typeof extFinishSchema>['walk'], note?: string) {
   const fresh = await prisma.collectJob.findUniqueOrThrow({ where: { id: job.id } });
   const status = error ? 'FAILED' : 'DONE';
   let message = error ?? `Collected ${fresh.collected} of ${fresh.requested} post(s)`;
@@ -341,6 +345,7 @@ export async function extFinish(job: CollectJob, error?: string, walk?: z.infer<
   } else if (!error && fresh.collected < fresh.requested) {
     message += ` - the Page did not show more new posts${fresh.skipped ? ` (${fresh.skipped} skipped)` : ''}`;
   }
+  if (note) message += ` - ${note}`;
   await prisma.collectJob.update({ where: { id: job.id }, data: { status, message, finishedAt: new Date(), lastSeenAt: new Date() } });
   await logHistory({
     entityType: 'collect_job',

@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { FillBusinessSuiteModal } from '@/components/facebook/FillBusinessSuiteModal';
-import { CalendarClock, CircleStop, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
+import { CalendarClock, CircleStop, Sparkles, Clapperboard, Image as ImageIcon, Newspaper, Plus, Trash2, Video } from 'lucide-react';
 import { FlowVideoBar, FLOW_STATUS_KEY } from '@/components/videos/FlowVideoBar';
 import { makeVideos } from '@/lib/flowVideo';
 import { PICKED_POSTS_KEY } from '@/lib/storageKeys';
@@ -50,6 +50,14 @@ export function PostsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [fbOpen, setFbOpen] = useState(false);
+  const queueGemini = async (postIds: string[]) => {
+    try {
+      const r = await post<{ queued: number }>('/gemini-queue', { postIds });
+      toast.success(r.queued ? `${r.queued} image(s) added to the Gemini queue` : 'No image to add (already remade?)');
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
   useEffect(() => {
     if (pickedIds) setSelected(new Set(pickedIds));
   }, [pickedIds]);
@@ -166,6 +174,9 @@ export function PostsPage() {
             </Button>
             <Button size="sm" icon={<CalendarClock className="size-3.5" />} disabled={busy} onClick={() => setFbOpen(true)} title="Fill Meta Business Suite's bulk tool of a Page with these posts; you post them there">
               Fill Business Suite
+            </Button>
+            <Button size="sm" variant="secondary" icon={<Sparkles className="size-3.5" />} disabled={busy} onClick={() => void queueGemini([...selected])} title="Put the images of these posts in the Gemini queue">
+              Queue for Gemini
             </Button>
             <Button size="sm" variant="secondary" icon={<CircleStop className="size-3.5" />} disabled={busy} onClick={() => stop([...selected])}>
               Stop translating &amp; publishing

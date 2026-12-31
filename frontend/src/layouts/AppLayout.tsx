@@ -5,6 +5,7 @@ import { NotificationBell } from '@/components/layout/NotificationBell';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Button, Spinner } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
+import { GeminiRelay } from '@/lib/geminiRelay';
 
 export function AppLayout() {
   const { user, loading, logout } = useAuth();
@@ -16,6 +17,7 @@ export function AppLayout() {
 
   return (
     <div className="min-h-full">
+      <GeminiRelay />
       <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
       <div className="lg:pl-64">
         <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur sm:px-6">

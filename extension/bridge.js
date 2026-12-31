@@ -36,6 +36,14 @@
       return;
     }
 
+    if (msg.type === 'fill-gemini' && (msg.item || msg.status)) {
+      chrome.runtime.sendMessage({ type: 'fill-gemini', item: msg.item, status: msg.status }, (reply) => {
+        const error = chrome.runtime.lastError?.message || reply?.error;
+        window.postMessage({ source: 'fca-collector', type: 'fill-gemini-done', requestId: msg.requestId, error, image: reply?.image, text: reply?.text }, window.location.origin);
+      });
+      return;
+    }
+
     if (msg.type === 'start' && msg.job) {
       chrome.runtime.sendMessage({ type: 'start', job: msg.job }, (reply) => {
         const error = chrome.runtime.lastError?.message || reply?.error;
@@ -45,6 +53,14 @@
         );
       });
     }
+  });
+
+  // Gemini queue: the picture (or a skip) sent from the Gemini tab's panel
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!['gemini-result', 'gemini-next', 'gemini-skip', 'gemini-saveall'].includes(msg?.type)) return false;
+    window.postMessage({ source: 'fca-collector', type: msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl }, window.location.origin);
+    sendResponse({ ok: true });
+    return false;
   });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', announce, { once: true });

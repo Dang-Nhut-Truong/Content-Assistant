@@ -28,14 +28,16 @@
 
   /** Clickable elements (buttons, menu items, links) whose text / aria-label matches. */
   function clickables(re, root = document) {
-    return [...root.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"], [role="tab"], a')]
+    return [...root.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="radio"], a')]
       .filter((el) => visible(el) && re.test(label(el)));
   }
 
   function press(el) {
     el.scrollIntoView?.({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
     for (const type of ['pointerover', 'pointerenter', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
-      el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, view: window }));
+      el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, view: window, button: 0, buttons: type.endsWith('down') ? 1 : 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...at }));
     }
     el.click();
   }
@@ -70,7 +72,7 @@
     for (let i = 0; el && i < 10; i++, el = el.parentElement) {
       if (holdsGrid(el)) break;
       lastOk = el;
-      if (el.querySelectorAll('button').length >= 3 && /Video|Hình ảnh|Image/i.test(el.innerText || '')) return el;
+      if (el.querySelectorAll('button').length >= 3 && /Video|Hình ảnh|Image|Nano Banana|Imagen|\bx[1-4]\b/i.test(el.innerText || '')) return el;
     }
     return lastOk;
   }
@@ -118,10 +120,60 @@
 
   // ─── Settings pill ("Video · 360p · 4 giây · 9:16 · x1") ─────
 
+  /** Video mode: "Video · 360p · 4 giây · 9:16 · x1"; Image mode: "🍌 Nano Banana 2 Lite · 9:16 · x1". */
   function settingsPill() {
     const root = composer() || document;
-    const els = [...root.querySelectorAll('button, [role="button"]')].filter((el) => visible(el) && /(Video|Hình ảnh|Image)\s*·/i.test(el.innerText || ''));
+    const els = [...root.querySelectorAll('button, [role="button"]')].filter((el) => {
+      const t = el.innerText || '';
+      return visible(el) && (/(Video|Hình ảnh|Image)\s*·/i.test(t) || /Nano Banana|Imagen|\bx[1-4]\b/i.test(t));
+    });
     return els[0] || null;
+  }
+
+  const pillText = () => norm(settingsPill()?.innerText || '').replace(/crop_\S+|aspect_ratio|\bcrop\b/gi, '').trim();
+
+  /** The Image / Video choice in the settings panel (its icon name stripped). */
+  function modeChoice(mode) {
+    const want = mode === 'video' ? /^Video$/i : /^(Hình ảnh|Image)$/i;
+    const pill = settingsPill();
+    return [...document.querySelectorAll('button, [role="button"], [role="tab"], [role="radio"]')].find((el) => {
+      if (!visible(el) || (pill && (pill === el || pill.contains(el)))) return false;
+      const t = norm(el.innerText).replace(/\b(image|photo|videocam|movie|smart_display)\b/gi, '').trim();
+      return want.test(t);
+    });
+  }
+
+  /**
+   * Puts the prompt bar in Image or Video mode, making one result per prompt (x1), as the user would
+   * in the settings panel. Model, size and the rest are left as the user chose them.
+   */
+  /**
+   * Puts the prompt bar in Video mode (or Image), making one result per prompt (x1), as the user would
+   * in the settings panel. Model, size and the rest are left as the user chose them.
+   */
+  async function setMode({ mode }) {
+    const pill = await waitFor(settingsPill, 10000);
+    if (!pill) return { ok: false, error: 'Could not find the settings next to the prompt box in Flow' };
+    const isMode = () => (mode === 'video' ? /^Video\b/i.test(pillText()) : !/^Video\b/i.test(pillText()));
+    const single = () => !/\bx[2-4]\b/i.test(pillText());
+    if (isMode() && single()) return { ok: true, text: pillText() };
+    press(pill);
+    await sleep(800);
+    const choice = await waitFor(() => modeChoice(mode), 5000);
+    if (choice && !isMode()) {
+      press(choice);
+      await sleep(800);
+    }
+    const one = clickables(/^x1$/i)[0];
+    if (one && !single()) {
+      press(one);
+      await sleep(400);
+    }
+    await closeMenus();
+    await sleep(500);
+    if (isMode() && single()) return { ok: true, text: pillText() };
+    const want = mode === 'video' ? 'Video x1' : 'Image x1';
+    return { ok: false, text: pillText(), error: `Could not set Flow to ${want} (it shows "${pillText()}"). Choose it by hand in Flow, then start again.` };
   }
 
   function checkSettings() {
@@ -502,28 +554,78 @@
     };
   }
 
+  /**
+   * The round arrow (→) at the right end of the prompt bar. Looked for on the whole page, next to the
+   * prompt box (the bar's own block may not hold it), never the ✨ switch or the × of the box.
+   */
   function createButton() {
-    const c = composer() || document;
-    const buttons = [...c.querySelectorAll('button, [role="button"]')].filter(visible);
-    return (
-      buttons.find((b) => /arrow_forward|arrow_upward|send/.test(b.textContent || '')) ||
-      buttons.find((b) => /^(Tạo|Create|Generate|Gửi|Send)$/i.test(norm(b.getAttribute('aria-label') || ''))) ||
-      buttons[buttons.length - 1] ||
-      null
-    );
+    const box = promptBox();
+    const br = box ? box.getBoundingClientRect() : null;
+    const near = (b) => {
+      if (!br) return true;
+      const r = b.getBoundingClientRect();
+      return r.top < br.bottom + 120 && r.bottom > br.top - 40 && r.left > br.left;
+    };
+    const buttons = [...document.querySelectorAll('button, [role="button"]')].filter((b) => visible(b) && near(b));
+    const icon = (b) => norm(b.textContent);
+    const named =
+      buttons.find((b) => /^(arrow_forward|arrow_upward|send)\b/.test(icon(b)) || /\b(arrow_forward|arrow_upward)\b/.test(icon(b))) ||
+      buttons.find((b) => /^(Tạo|Create|Generate|Gửi|Send|Submit)\b/i.test(norm(b.getAttribute('aria-label') || '')));
+    if (named) return named;
+    const right = buttons
+      .filter((b) => !/more_vert|close|add\b|auto_awesome|magic|sparkle|wand|flash|spark|Nano Banana|Imagen|\bx[1-4]\b/i.test(icon(b) + ' ' + (b.getAttribute('aria-label') || '')))
+      .sort((x, y) => y.getBoundingClientRect().right - x.getBoundingClientRect().right);
+    return right[0] || null;
   }
 
-  async function submit() {
+
+  async function submit({ tries = 3 } = {}) {
     const btn = await waitFor(() => {
       const b = createButton();
       return b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' ? b : null;
     }, 10000);
-    if (!btn) return { ok: false, error: 'The Create button in Flow is not available' };
     const creditBefore = CREDIT_RE.test(pageText());
-    press(btn);
-    await sleep(4000);
+    const cardsBefore = resultCards().length;
+    const promptBefore = norm(promptText());
+    const started = () => resultCards().length > cardsBefore || (promptBefore && !norm(promptText())) || [...document.querySelectorAll('div, span')].some((el) => el.childElementCount === 0 && visible(el) && /^\s*\d{1,3}\s?%\s*$/.test(el.textContent || ''));
+    // The picture added to the prompt may still be loading (the button looks ready but Flow ignores
+    // the click): wait for it, then click again a few times, as a person would
+    await waitFor(() => { const c = composer(); return !c || [...c.querySelectorAll('img')].every((i) => i.complete); }, 15000, 500);
+    await sleep(2000);
+    for (let tryNo = 0; tryNo < tries && !started(); tryNo++) {
+      const b = createButton() || btn;
+      if (!b) break;
+      if (tryNo === 0) press(b);
+      else if (tryNo === 1) {
+        b.focus();
+        for (const type of ['keydown', 'keyup']) b.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+        press(b);
+      } else {
+        promptBox()?.focus();
+        await sleep(300);
+        press(b);
+      }
+      await waitFor(started, 6000, 300);
+    }
+    if (!started()) {
+      // Else Enter in the prompt box, as the keyboard does
+      const box = promptBox();
+      if (box) {
+        box.focus();
+        for (const type of ['keydown', 'keypress', 'keyup']) box.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        await waitFor(started, 4000, 300);
+      }
+    }
+    if (!started() && !btn) return { ok: false, error: 'The Create button in Flow is not available' };
+    await sleep(1500);
+    const clicked = btn ? `${btn.tagName.toLowerCase()} "${label(btn).slice(0, 40)}" at x=${Math.round(btn.getBoundingClientRect().left)}` : 'none';
+    if (!started()) {
+      // Flow did nothing: say why if it shows a message (credits, limits…)
+      const toast = [...document.querySelectorAll('[role="alert"], [role="status"], [aria-live]')].map((el) => norm(el.innerText)).filter(Boolean).join(' | ').slice(0, 200);
+      return { ok: true, started: false, clicked, toast };
+    }
     if (!creditBefore && CREDIT_RE.test(pageText())) return { ok: false, credits: true, error: 'Flow says there are not enough credits' };
-    return { ok: true };
+    return { ok: true, started: true, clicked };
   }
 
   /** The picture / video of a card (the card itself when it is one). */
@@ -665,7 +767,8 @@
     hover(download);
     press(download);
     const size = await waitFor(
-      () => clickables(/Kích thước gốc|Original size/i)[0] || clickables(/\b360p\b/i).find((el) => !/Video\s*·/.test(label(el))),
+      () =>
+        clickables(/Kích thước gốc|Original size/i)[0] || clickables(/\b360p\b/i).find((el) => !/Video\s*·/.test(label(el))),
       6000,
     );
     if (!size) return { ok: false, error: 'No "original size" choice under Download in Flow' };
@@ -692,5 +795,5 @@
     }
   }
 
-  window.__fcaFlow = { say, state, newProject, checkSettings, uploadImage, setPrompt, addToPrompt, gridSettled, snapshot, submit, poll, findVideo, startDownload, readVideo, promptHasImage: () => promptHasImage() };
+  window.__fcaFlow = { say, state, newProject, checkSettings, setMode, uploadImage, setPrompt, addToPrompt, gridSettled, snapshot, submit, poll, findVideo, startDownload, readVideo, promptHasImage: () => promptHasImage() };
 })();

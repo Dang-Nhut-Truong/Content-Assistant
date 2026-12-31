@@ -41,9 +41,15 @@ export async function status() {
   return { photoSlots: (await slots('photo')).map(fmtSlot), videoSlots: (await slots('video')).map(fmtSlot), minLeadMinutes: MIN_LEAD_MINUTES, maxLeadDays: MAX_LEAD_DAYS };
 }
 
-/** The comment under the post: the WordPress link, opened through Facebook's link page (l.facebook.com/l.php?u=…). */
-export function commentText(link: string): string {
-  return `👉 https://l.facebook.com/l.php?u=${link}`;
+/** The WordPress link tagged by kind: ?utm_source=im for photo posts, ?utm_source=re for reels (videos). */
+export function taggedLink(link: string, kind: Kind): string {
+  const base = link.trim().replace(/([?&])utm_source=[^&#]*&?/g, '$1').replace(/[?&]$/, '');
+  return `${base}${base.includes('?') ? '&' : '?'}utm_source=${kind === 'video' ? 're' : 'im'}`;
+}
+
+/** The comment under the post: the tagged WordPress link, opened through Facebook's link page (l.facebook.com/l.php?u=…). */
+export function commentText(link: string, kind: Kind = 'photo'): string {
+  return `https://l.facebook.com/l.php?u=${taggedLink(link, kind)}`;
 }
 
 /** Saves the daily posting times of a kind (HH:MM, Vietnam time). */
@@ -148,7 +154,7 @@ async function material(postId: string, kind: Kind) {
   } else if (post.images[0]) {
     media = { path: post.images[0].storagePath, mime: post.images[0].mimeType };
   }
-  return { caption, link, comment: link ? commentText(link) : null, media };
+  return { caption, link, comment: link ? commentText(link, kind) : null, media };
 }
 
 /**

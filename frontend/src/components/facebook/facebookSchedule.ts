@@ -49,8 +49,11 @@ export function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** The comment under a live post: the WordPress link through Facebook's link page. */
-export const commentFor = (link: string) => `👉 https://l.facebook.com/l.php?u=${link}`;
+/** The comment under a live post: the WordPress link, tagged ?utm_source=im (photo) or ?utm_source=re (reel), through Facebook's link page. */
+export function commentFor(link: string, kind: PostKind = 'photo'): string {
+  const base = link.trim().replace(/([?&])utm_source=[^&#]*&?/g, '$1').replace(/[?&]$/, '');
+  return `https://l.facebook.com/l.php?u=${base}${base.includes('?') ? '&' : '?'}utm_source=${kind === 'video' ? 're' : 'im'}`;
+}
 
 async function mediaFile(path: string, mime: string, index: number) {
   const res = await fetch(`/media/${path.split('/').map(encodeURIComponent).join('/')}`, { credentials: 'include' });
@@ -81,7 +84,7 @@ export async function fillBusinessSuite(plans: FillPlan | FillPlan[]) {
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       window.removeEventListener('message', onMessage);
-      reject(new Error('The browser extension did not respond. Install or reload it (version 2.2.0 or newer) in this browser, reload this page and try again.'));
+      reject(new Error('The browser extension did not respond. Install or reload it (version 2.2.3 or newer) in this browser, reload this page and try again.'));
     }, 8000);
     function onMessage(e: MessageEvent) {
       if (e.source !== window || e.data?.source !== 'fca-collector' || e.data.requestId !== requestId) return;

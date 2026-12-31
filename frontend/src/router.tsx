@@ -29,6 +29,7 @@ export const router = createBrowserRouter([
       { path: 'packages', lazy: page(() => import('@/pages/packages/PackagesPage'), 'PackagesPage') },
       { path: 'packages/:id', lazy: page(() => import('@/pages/packages/PackageDetailPage'), 'PackageDetailPage') },
       { path: 'facebook', lazy: page(() => import('@/pages/facebook/FacebookSchedulePage'), 'FacebookSchedulePage') },
+      { path: 'gemini', lazy: page(() => import('@/pages/gemini/GeminiQueuePage'), 'GeminiQueuePage') },
       { path: 'wordpress', lazy: page(() => import('@/pages/wordpress/WordPressPublishPage'), 'WordPressPublishPage') },
       { path: 'history', lazy: page(() => import('@/pages/history/HistoryPage'), 'HistoryPage') },
       { path: 'assistant', lazy: page(() => import('@/pages/assistant/AssistantPage'), 'AssistantPage') },

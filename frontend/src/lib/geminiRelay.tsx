@@ -1,0 +1,146 @@
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { errorMessage, get, post, put } from '@/services/api';
+
+/** One image of the Gemini queue, as GET /gemini-queue gives it. */
+export interface GeminiQueueItem {
+  id: string;
+  postId: string;
+  url: string;
+  mimeType: string;
+  caption: string;
+  language: string;
+  country: string;
+  prompt: string;
+}
+
+const EXT_MIN = [2, 7, 0];
+
+export function geminiExtensionOk(): boolean {
+  const v = document.documentElement.dataset.fcaCollector;
+  if (!v) return false;
+  const p = v.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((p[i] ?? 0) !== EXT_MIN[i]) return (p[i] ?? 0) > EXT_MIN[i];
+  return true;
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+type Reply = { error?: string; image?: string; text?: string };
+
+/** Talks to the extension: fill Gemini with an image + prompt, or show a message on its panel. */
+export function extFillGemini(payload: { item?: unknown; status?: unknown }): Promise<Reply> {
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMsg);
+      resolve({ error: 'The extension did not answer: is it installed and up to date?' });
+    }, 60000);
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== window || e.data?.source !== 'fca-collector' || e.data.requestId !== requestId) return;
+      clearTimeout(timer);
+      window.removeEventListener('message', onMsg);
+      resolve(e.data as Reply);
+    };
+    window.addEventListener('message', onMsg);
+    window.postMessage({ source: 'fca-app', type: 'fill-gemini', requestId, ...payload }, window.location.origin);
+  });
+}
+
+/** Opens a fresh Gemini chat with this image and its prompt (you press send there). */
+export async function sendToGemini(target: GeminiQueueItem, left: number): Promise<void> {
+  if (!geminiExtensionOk()) throw new Error('Install or update the FCA extension (version 2.7.0 or newer), then reload this page');
+  const res = await fetch(target.url, { credentials: 'include' });
+  if (!res.ok) throw new Error(`Could not read the image (HTTP ${res.status})`);
+  const blob = await res.blob();
+  const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  const reply = await extFillGemini({
+    item: { itemId: target.id, dataUrl: await blobToDataUrl(blob), name: `image.${ext}`, prompt: target.prompt, left, country: target.country },
+  });
+  if (reply.error) throw new Error(reply.error);
+  if (reply.image && reply.image !== 'ok') toast.warning('Gemini is open, but the image was not attached: use “Copy image” on the Gemini panel');
+}
+
+// Images being saved right now: not sent to Gemini again meanwhile
+const saving = new Set<string>();
+
+/**
+ * Mounted on every page of the app: handles the Gemini panel's buttons even when you are not on the
+ * Gemini queue page. "Save & next" saves Gemini's picture at once and sends the next image.
+ */
+export function GeminiRelay() {
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    const refresh = () => {
+      void qc.invalidateQueries({ queryKey: ['gemini-queue'] });
+      void qc.invalidateQueries({ queryKey: ['posts'] });
+    };
+
+    const goOn = async (doneId: string) => {
+      const queue = await get<GeminiQueueItem[]>('/gemini-queue');
+      const rest = queue.filter((i) => i.id !== doneId && !saving.has(i.id));
+      if (rest[0]) await sendToGemini(rest[0], rest.length);
+      else await extFillGemini({ status: { text: '<b>Queue finished.</b> All images are done.', done: true } });
+    };
+
+    const saveResult = async (itemId: string, dataUrl: string) => {
+      const queue = qc.getQueryData<GeminiQueueItem[]>(['gemini-queue']) ?? (await get<GeminiQueueItem[]>('/gemini-queue'));
+      const target = queue.find((i) => i.id === itemId) ?? (await get<GeminiQueueItem[]>('/gemini-queue')).find((i) => i.id === itemId);
+      if (!target) throw new Error('That image is no longer in the queue');
+      saving.add(itemId);
+      try {
+        const blob = await (await fetch(dataUrl)).blob();
+        const form = new FormData();
+        form.append('image', new File([blob], 'gemini.png', { type: blob.type || 'image/png' }), 'gemini.png');
+        await put(`/posts/${target.postId}/images/${target.id}`, form);
+      } finally {
+        saving.delete(itemId);
+      }
+    };
+
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== window || e.data?.source !== 'fca-collector') return;
+      const { type, itemId, dataUrl } = e.data as { type: string; itemId?: string; dataUrl?: string };
+      if (typeof itemId !== 'string') return;
+
+      if ((type === 'gemini-next' || type === 'gemini-result') && typeof dataUrl === 'string') {
+        // Save, and meanwhile send the next image so you don't wait
+        const save = saveResult(itemId, dataUrl).then(
+          () => {
+            toast.success('Gemini picture saved');
+            refresh();
+          },
+          (err) => {
+            const msg = `The last picture was NOT saved (${errorMessage(err)}). It stays in the queue.`;
+            toast.error(msg);
+            void extFillGemini({ status: { text: msg, error: true } });
+          },
+        );
+        void goOn(itemId).catch((err) => toast.error(errorMessage(err)));
+        void save;
+      }
+
+      if (type === 'gemini-skip') {
+        void post(`/gemini-queue/${itemId}/skip`)
+          .then(() => {
+            refresh();
+            return goOn(itemId);
+          })
+          .catch((err) => toast.error(errorMessage(err)));
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [qc]);
+
+  return null;
+}

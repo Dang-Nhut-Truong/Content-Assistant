@@ -14,6 +14,8 @@ export const createJobSchema = z.object({
   wpSiteId: z.string().optional().nullable(),
   /** Also make a video on Google Flow for each collected post. */
   makeVideos: z.boolean().default(false),
+  /** Put the collected images in the Gemini queue (remade by hand on Gemini). */
+  geminiQueue: z.boolean().default(false),
 });
 
 export const extStartSchema = z.object({
@@ -47,6 +49,8 @@ export const extSkipSchema = z.object({
 
 export const extFinishSchema = z.object({
   error: z.string().trim().max(1000).optional(),
+  /** Something to add to the run's message (e.g. images that Google Flow could not remake). */
+  note: z.string().trim().max(500).optional(),
   /** How far the walk through the Page's photo viewer went (photos mode). */
   walk: z
     .object({

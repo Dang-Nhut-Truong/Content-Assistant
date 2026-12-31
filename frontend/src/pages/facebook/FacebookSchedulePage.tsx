@@ -38,6 +38,9 @@ export function FacebookSchedulePage() {
         />
       </div>
       <Composer key={kind} kind={kind} />
+      <div className="mt-6">
+        <Comments key={`c-${kind}`} kind={kind} />
+      </div>
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Schedules />
         <FacebookPagesCard />
@@ -363,9 +366,65 @@ function Schedules() {
                 <span className="w-28 shrink-0">{formatDate(r.scheduledAt)}</span>
                 <span className="w-24 shrink-0 truncate text-slate-500">{r.page?.name}</span>
                 <span className="min-w-0 flex-1 truncate">{title(r)}</span>
-                {r.link && <CopyButton text={commentFor(r.link)} label="Copy comment" />}
+                {r.link && <CopyButton text={commentFor(r.link, r.kind)} label="Copy comment" />}
               </div>
             ))}
+          </div>
+        )}
+      </CardBody>
+    </Card>
+  );
+}
+
+/** The comments of this tab: each scheduled post's link (photo ?utm_source=im, reel ?utm_source=re), ready to copy. */
+function Comments({ kind }: { kind: PostKind }) {
+  const schedules = useQuery({ queryKey: ['facebook', 'schedules', 'all'], queryFn: () => get<ScheduleItem[]>('/facebook/schedules') });
+  const now = Date.now();
+  const rows = (schedules.data ?? []).filter((r) => r.kind === kind && r.link);
+  const live = rows.filter((r) => new Date(r.scheduledAt).getTime() <= now).reverse();
+  const upcoming = rows.filter((r) => new Date(r.scheduledAt).getTime() > now);
+  const tag = kind === 'video' ? '?utm_source=re' : '?utm_source=im';
+
+  const row = (r: ScheduleItem, isLive: boolean) => {
+    const text = commentFor(r.link!, kind);
+    return (
+      <div key={r.id} className="space-y-1 py-2">
+        <div className="flex items-center gap-2">
+          <span className={`w-28 shrink-0 ${isLive ? 'font-medium text-emerald-700' : 'text-slate-500'}`}>{formatDate(r.scheduledAt)}</span>
+          <span className="w-28 shrink-0 truncate text-slate-500">{r.page?.name}</span>
+          <Link to={`/posts/${r.postId}`} className="min-w-0 flex-1 truncate hover:underline">{r.post.finalCaption || r.post.originalCaption}</Link>
+          <CopyButton text={text} label="Copy comment" />
+        </div>
+        <p className="break-all rounded bg-slate-50 px-2 py-1 font-mono text-xs text-slate-600 select-all">{text}</p>
+      </div>
+    );
+  };
+
+  return (
+    <Card>
+      <CardHeader
+        title={kind === 'video' ? 'Comments for reels' : 'Comments for photo posts'}
+        description={`The WordPress link through l.facebook.com, tagged ${tag}. Comment it once the post is live.`}
+      />
+      <CardBody className="text-sm">
+        {schedules.isLoading ? (
+          <p className="text-slate-500">Loading…</p>
+        ) : !rows.length ? (
+          <p className="text-slate-500">No scheduled {kind === 'video' ? 'reels' : 'photo posts'} with a WordPress link yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {live.length > 0 && (
+              <div>
+                <p className="font-medium text-emerald-700">Live: comment now</p>
+                <div className="divide-y divide-slate-100">{live.map((r) => row(r, true))}</div>
+              </div>
+            )}
+            {upcoming.length > 0 && (
+              <div>
+                <p className="font-medium text-slate-700">Waiting to go live</p>
+                <div className="divide-y divide-slate-100">{upcoming.map((r) => row(r, false))}</div>
+              </div>
+            )}
           </div>
         )}
       </CardBody>

@@ -23,3 +23,4 @@ settingsRouter.get('/', async (_req, res) => {
     environment: env.NODE_ENV,
   });
 });
+
