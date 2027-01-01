@@ -1148,6 +1148,39 @@ async function fillFlowImage(item) {
   return geminiCall(id, 'flowReady', { itemId: item.itemId, dataUrl: item.dataUrl, name: item.name, left: item.left, country: item.country, problems });
 }
 
+/**
+ * Batch: uploads every queued image into the Flow project (image mode 1:1), one after the other.
+ * You then add each to the prompt and make the pictures yourself; "Save all" on the panel matches
+ * each new picture to its original and hands them to the app. Never presses Create.
+ */
+async function fillFlowBatch(items) {
+  const id = await flowImageTab();
+  const say = (text) => geminiCall(id, 'status', { text, done: true }).catch(() => {});
+  await geminiCall(id, 'batchStart', { items });
+  const mode = await flowCall(id, 'setMode', { mode: 'image', aspect: '1:1' }).catch(() => null);
+  const failed = [];
+  for (const [i, item] of items.entries()) {
+    await say(`Uploading image ${i + 1} of ${items.length}…`);
+    const mime = /data:([^;]+)/.exec(item.dataUrl)?.[1] || 'image/jpeg';
+    const b64 = item.dataUrl.split(',')[1];
+    const name = item.name;
+    await catchFilePicker(id);
+    let up = await flowCall(id, 'uploadImage', { b64, name, mime }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+    if (!up?.ok && !up?.refused) {
+      // Image mode may not offer the upload: upload in video mode, then back to image mode
+      await flowCall(id, 'setMode', { mode: 'video' }).catch(() => null);
+      await sleep(800);
+      await catchFilePicker(id);
+      up = await flowCall(id, 'uploadImage', { b64, name, mime }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+      await flowCall(id, 'setMode', { mode: 'image', aspect: '1:1' }).catch(() => null);
+      await sleep(800);
+    }
+    if (!up?.ok) failed.push({ index: i + 1, error: up?.error || 'not uploaded' });
+  }
+  await sleep(1500);
+  return geminiCall(id, 'batchReady', { failed, aspectError: mode?.aspectError || null });
+}
+
 let lastImageTool = null;
 async function imageTool() {
   if (!lastImageTool) lastImageTool = (await chrome.storage.session.get('imageTool')).imageTool || 'flow';
@@ -1173,6 +1206,19 @@ function handleGeminiMsg(msg, sender, sendResponse) {
     geminiAppTabId = sender.tab?.id ?? geminiAppTabId;
     if (geminiAppTabId) chrome.storage.session.set({ geminiAppTabId }).catch(() => {});
     const item = msg.item;
+    if (Array.isArray(msg.batch)) {
+      const items = msg.batch.filter((x) => x && typeof x.itemId === 'string' && /^data:image\//.test(x.dataUrl || ''));
+      if (!items.length) {
+        sendResponse({ error: 'No image to send' });
+        return false;
+      }
+      // Answer at once: the uploads take a while and show their progress on the Flow panel
+      fillFlowBatch(items).catch((err) =>
+        flowImageTabIfOpen().then((id) => id && geminiCall(id, 'status', { text: `Stopped: ${err?.message || err}`, error: true, done: true })).catch(() => {}),
+      );
+      sendResponse({ ok: true, image: 'ok' });
+      return false;
+    }
     if (msg.status) {
       (msg.tool === 'flow' ? flowImageTabIfOpen() : geminiTabIfOpen())
         .then((id) => (id ? geminiCall(id, 'status', msg.status) : null))
@@ -1221,7 +1267,7 @@ function handleGeminiMsg(msg, sender, sendResponse) {
   }
 
   // From the Gemini panel (your click): hand the picture, or a skip, to the app tab
-  if (['gemini-save', 'gemini-next', 'gemini-skip', 'gemini-saveall'].includes(msg?.type) && fromGemini(sender)) {
+  if (['gemini-save', 'gemini-next', 'gemini-skip', 'gemini-saveall', 'gemini-batch-save'].includes(msg?.type) && fromGemini(sender)) {
     setImageTool(/^https:\/\/gemini\./.test(sender.tab?.url || '') ? 'gemini' : 'flow');
     if ((msg.type === 'gemini-save' || msg.type === 'gemini-next') && !/^data:image\//.test(msg.dataUrl || '')) {
       sendResponse({ error: 'Not a picture' });
@@ -1230,7 +1276,7 @@ function handleGeminiMsg(msg, sender, sendResponse) {
     geminiAppTab()
       .then((appTab) => {
         if (!appTab) throw new Error('none');
-        return chrome.tabs.sendMessage(appTab, { type: msg.type === 'gemini-save' ? 'gemini-result' : msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl, tool: msg.tool === 'flow' ? 'flow' : 'gemini' });
+        return chrome.tabs.sendMessage(appTab, { type: msg.type === 'gemini-save' ? 'gemini-result' : msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl, results: Array.isArray(msg.results) ? msg.results.filter((r) => typeof r?.itemId === 'string' && /^data:image\//.test(r.dataUrl || '')) : undefined, tool: msg.tool === 'flow' ? 'flow' : 'gemini' });
       })
       .then(() => sendResponse({ ok: true }), () => sendResponse({ error: 'The app is not open: open it (localhost:5173) in this browser and keep it open' }));
     return true;

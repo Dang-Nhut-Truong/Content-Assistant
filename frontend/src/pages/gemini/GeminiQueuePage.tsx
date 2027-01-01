@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ClipboardCopy, ExternalLink, ImageUp, Send, SkipForward, Sparkles } from 'lucide-react';
+import { ClipboardCopy, ExternalLink, ImageUp, Layers, Send, SkipForward, Sparkles } from 'lucide-react';
 import { Button, Card, CardBody, CardHeader, PageHeader } from '@/components/ui';
 import { errorMessage, get, post, put } from '@/services/api';
-import { sendToGemini, type GeminiQueueItem as QueueItem, type ImageTool } from '@/lib/geminiRelay';
+import { sendAllToFlow, sendToGemini, type GeminiQueueItem as QueueItem, type ImageTool } from '@/lib/geminiRelay';
 
 const GEMINI_URL = 'https://gemini.google.com/app';
 
@@ -36,7 +36,7 @@ export function GeminiQueuePage() {
   const item = items[0];
   const [copied, setCopied] = useState<{ image?: boolean; prompt?: boolean }>({});
   const [dragging, setDragging] = useState(false);
-  const [sending, setSending] = useState<ImageTool | null>(null);
+  const [sending, setSending] = useState<ImageTool | 'batch' | null>(null);
   const pickRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => setCopied({}), [item?.id]);
@@ -46,6 +46,19 @@ export function GeminiQueuePage() {
     setSending(tool);
     try {
       await sendToGemini(item, items.length, tool);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSending(null);
+    }
+  };
+
+  const sendAll = async () => {
+    if (!items.length) return;
+    setSending('batch');
+    try {
+      const n = await sendAllToFlow(items);
+      toast.success(`Uploading ${n} image(s) to Flow: follow the panel there`);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -143,6 +156,9 @@ export function GeminiQueuePage() {
                   <Button icon={<Send className="size-4" />} loading={sending === 'flow'} disabled={!!sending} onClick={() => void start('flow')}>
                     Send to Flow
                   </Button>
+                  <Button icon={<Layers className="size-4" />} loading={sending === 'batch'} disabled={!!sending} onClick={() => void sendAll()} title="Upload every image of the queue into the Flow project; you make the pictures, then Save all on Flow's panel">
+                    Send all {items.length} to Flow
+                  </Button>
                   <Button variant="secondary" icon={<Sparkles className="size-4" />} loading={sending === 'gemini'} disabled={!!sending} onClick={() => void start('gemini')}>
                     Send to Gemini
                   </Button>
@@ -150,7 +166,8 @@ export function GeminiQueuePage() {
                 <p className="mt-2 text-xs text-slate-600">
                   The extension puts this image and the prompt into your Google Flow project (image mode, x1) or a new Gemini chat. You press
                   the arrow ➜ there, then <b>Save &amp; next ➜</b> on its panel when the picture is made: it replaces the image here at once and
-                  the next image goes in. Keep the app open in a tab (any page).
+                  the next image goes in. <b>Send all</b> uploads every image at once: add each to the prompt yourself, make them all, then press
+                  <b> Save all</b> on the panel; it pairs each new picture with its image for you to check before saving. Keep the app open in a tab (any page).
                 </p>
               </div>
               <p className="text-xs font-medium text-slate-500">Or by hand:</p>

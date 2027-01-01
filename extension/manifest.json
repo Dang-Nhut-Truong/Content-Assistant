@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Finnish Content Assistant – Collector",
   "short_name": "FCA Collector",
-  "version": "2.9.8",
+  "version": "2.9.10",
   "description": "Collects the newest posts of a Facebook Page you can see in your own browser, makes videos in your own Google Flow account, fills the Meta Business Suite composer for you to schedule, and fills Google Flow or Gemini with the queued images for you to send, for your local Finnish Content Assistant.",
   "minimum_chrome_version": "116",
   "background": {

@@ -40,7 +40,7 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 type Reply = { error?: string; image?: string; text?: string };
 
 /** Talks to the extension: fill Gemini with an image + prompt, or show a message on its panel. */
-export function extFillGemini(payload: { item?: unknown; status?: unknown; tool?: ImageTool }): Promise<Reply> {
+export function extFillGemini(payload: { item?: unknown; status?: unknown; batch?: unknown[]; tool?: ImageTool }): Promise<Reply> {
   const requestId = crypto.randomUUID();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -71,6 +71,26 @@ export async function sendToGemini(target: GeminiQueueItem, left: number, tool: 
   });
   if (reply.error) throw new Error(reply.error);
   if (reply.image && reply.image !== 'ok') toast.warning('The image was not attached: use “Copy image” on the panel');
+}
+
+/**
+ * Batch: uploads every queued image into the Flow project at once. You add each to the prompt and
+ * make the pictures; "Save all" on Flow's panel matches the pictures to their images and saves them.
+ */
+export async function sendAllToFlow(items: GeminiQueueItem[]): Promise<number> {
+  if (!geminiExtensionOk()) throw new Error('Install or update the FCA extension (version 2.9.0 or newer), then reload this page');
+  const batch = [];
+  for (const [i, it] of items.entries()) {
+    const res = await fetch(it.url, { credentials: 'include' });
+    if (!res.ok) continue;
+    const blob = await res.blob();
+    const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+    batch.push({ itemId: it.id, dataUrl: await blobToDataUrl(blob), name: `fca-${i + 1}-${it.id.slice(-6)}.${ext}`, prompt: it.prompt, country: it.country });
+  }
+  if (!batch.length) throw new Error('No image could be read');
+  const reply = await extFillGemini({ tool: 'flow', batch });
+  if (reply.error) throw new Error(reply.error);
+  return batch.length;
 }
 
 // Images being saved right now: not sent to Gemini again meanwhile
@@ -115,6 +135,27 @@ export function GeminiRelay() {
       if (e.source !== window || e.data?.source !== 'fca-collector') return;
       const { type, itemId, dataUrl } = e.data as { type: string; itemId?: string; dataUrl?: string };
       const tool: ImageTool = e.data.tool === 'gemini' ? 'gemini' : 'flow';
+      // Batch "Save all" on Flow: every ticked picture, one after the other
+      if (type === 'gemini-batch-save' && Array.isArray(e.data.results)) {
+        const results = e.data.results as { itemId: string; dataUrl: string }[];
+        void (async () => {
+          let ok = 0;
+          const failed: string[] = [];
+          for (const r of results) {
+            try {
+              await saveResult(r.itemId, r.dataUrl);
+              ok++;
+            } catch (err) {
+              failed.push(errorMessage(err));
+            }
+          }
+          refresh();
+          if (ok) toast.success(`${ok} Flow picture(s) saved`);
+          if (failed.length) toast.error(`${failed.length} NOT saved (${[...new Set(failed)][0]}): they stay in the queue`);
+          void extFillGemini({ tool: 'flow', status: { text: failed.length ? `Saved ${ok}; ${failed.length} NOT saved: ${[...new Set(failed)][0]}` : `<b>${ok} picture(s) saved in the app.</b>`, error: failed.length > 0 } });
+        })();
+        return;
+      }
       if (typeof itemId !== 'string') return;
 
       if ((type === 'gemini-next' || type === 'gemini-result') && typeof dataUrl === 'string') {

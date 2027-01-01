@@ -36,8 +36,8 @@
       return;
     }
 
-    if (msg.type === 'fill-gemini' && (msg.item || msg.status)) {
-      chrome.runtime.sendMessage({ type: 'fill-gemini', item: msg.item, status: msg.status, tool: msg.tool }, (reply) => {
+    if (msg.type === 'fill-gemini' && (msg.item || msg.status || msg.batch)) {
+      chrome.runtime.sendMessage({ type: 'fill-gemini', item: msg.item, status: msg.status, batch: msg.batch, tool: msg.tool }, (reply) => {
         const error = chrome.runtime.lastError?.message || reply?.error;
         window.postMessage({ source: 'fca-collector', type: 'fill-gemini-done', requestId: msg.requestId, error, image: reply?.image, text: reply?.text }, window.location.origin);
       });
@@ -57,8 +57,8 @@
 
   // Gemini queue: the picture (or a skip) sent from the Gemini tab's panel
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (!['gemini-result', 'gemini-next', 'gemini-skip', 'gemini-saveall'].includes(msg?.type)) return false;
-    window.postMessage({ source: 'fca-collector', type: msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl, tool: msg.tool }, window.location.origin);
+    if (!['gemini-result', 'gemini-next', 'gemini-skip', 'gemini-saveall', 'gemini-batch-save'].includes(msg?.type)) return false;
+    window.postMessage({ source: 'fca-collector', type: msg.type, itemId: msg.itemId, dataUrl: msg.dataUrl, results: msg.results, tool: msg.tool }, window.location.origin);
     sendResponse({ ok: true });
     return false;
   });
