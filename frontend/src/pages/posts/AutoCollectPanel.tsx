@@ -1,3 +1,5 @@
+import { VideoParallelSelect } from '@/components/videos/VideoParallelSelect';
+import { videoParallel } from '@/lib/flowVideo';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -63,7 +65,7 @@ export function sendToExtension(job: CollectJob, token: string): Promise<void> {
       {
         source: 'fca-app',
         type: 'start',
-        job: { jobId: job.id, token, apiBase: `${window.location.origin}/api`, pageUrl: job.pageUrl, count: job.requested },
+        job: { jobId: job.id, token, apiBase: `${window.location.origin}/api`, pageUrl: job.pageUrl, count: job.requested, videoParallel: videoParallel() },
       },
       window.location.origin,
     );
@@ -95,6 +97,13 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
     refetchInterval: (q) => (q.state.data?.some((j) => isActive(j) || j.published?.some((p) => p.wpStatus === 'PENDING' || p.wpStatus === 'QUEUED')) ? 2000 : false),
   });
   const running = jobs.data?.some(isActive) ?? false;
+
+  // Suggest the language this account collected in last (each account has its own jobs), until one is picked
+  const [langPicked, setLangPicked] = useState(false);
+  const lastLanguage = jobs.data?.[0]?.targetLanguage;
+  useEffect(() => {
+    if (!langPicked && lastLanguage) setForm((f) => (f.targetLanguage === lastLanguage ? f : { ...f, targetLanguage: lastLanguage }));
+  }, [lastLanguage, langPicked]);
 
   // Refresh post lists while posts arrive
   const collectedTotal = jobs.data?.reduce((n, j) => n + j.collected, 0) ?? 0;
@@ -211,7 +220,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                   </datalist>
                 </Field>
                 <Field label="Translate to" htmlFor="a-lang">
-                  <select id="a-lang" className="field" value={form.targetLanguage} onChange={(e) => set({ targetLanguage: e.target.value })}>
+                  <select id="a-lang" className="field" value={form.targetLanguage} onChange={(e) => { setLangPicked(true); set({ targetLanguage: e.target.value }); }}>
                     {TARGET_LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>{l.name}</option>
                     ))}
@@ -273,6 +282,7 @@ export function AutoCollectPanel({ initialPageUrl = '' }: { initialPageUrl?: str
                   <Clapperboard className="size-4 text-slate-400" /> Also make a video on Google Flow
                   {makeVideos && <span className="text-xs text-slate-400">(keep the Flow window open)</span>}
                 </label>
+                {makeVideos && <VideoParallelSelect />}
               </div>
 
               <div className="flex flex-wrap items-center gap-3">

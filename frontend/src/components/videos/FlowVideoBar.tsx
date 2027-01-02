@@ -1,3 +1,4 @@
+import { VideoParallelSelect } from './VideoParallelSelect';
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -43,7 +44,7 @@ export function FlowVideoBar({ onlyWhenNeeded = false }: { onlyWhenNeeded?: bool
   });
 
   const s = status.data;
-  if (!s || (!s.run && !s.pending)) return null;
+  if (!s || (!s.run && !s.pending && !s.collecting)) return null;
   const run = s.run;
   const running = run?.status === 'RUNNING';
   const waiting = s.pending + s.generating;
@@ -65,15 +66,18 @@ export function FlowVideoBar({ onlyWhenNeeded = false }: { onlyWhenNeeded?: bool
 
   const failed = run?.status === 'FAILED';
   // In a post page: only show it while there is something to do
-  if (onlyWhenNeeded && !s.pending) return null;
+  if (onlyWhenNeeded && !s.pending && !s.collecting) return null;
+  const canStart = s.pending > 0 || Boolean(s.collecting);
   return (
     <div className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 text-sm ${failed ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-slate-200 bg-white text-slate-700'}`}>
       {failed ? <AlertTriangle className="size-4 shrink-0" /> : run ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <Clapperboard className="size-4 shrink-0" />}
       <span className="flex-1">
         <b>Google Flow:</b> {run?.message ?? 'Videos are waiting to be made.'}
         {s.pending > 0 && <> {s.pending} video(s) waiting.</>}
+        {!s.pending && s.collecting && <> The collection is still going: start again to make its videos.</>}
       </span>
-      {s.pending > 0 && (
+      {canStart && <VideoParallelSelect />}
+      {canStart && (
         <Button size="sm" icon={<Play className="size-3.5" />} loading={start.isPending} onClick={() => start.mutate()}>
           Start again
         </Button>

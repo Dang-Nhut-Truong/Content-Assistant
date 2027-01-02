@@ -193,7 +193,8 @@ export async function prepareArticle(postId: string) {
   if (!post.articleUrl) throw badRequest('This post has no news article link');
   const article = await extractArticle(post.articleUrl, true);
   if (!article.content || article.wordCount < 30) throw badRequest(`No article text was found on ${new URL(article.url).hostname}`);
-  return { title: article.title ?? '', content: article.content, sourceUrl: article.url };
+  // A runaway title (a whole paragraph) would be refused later: keep its first 300 characters
+  return { title: (article.title ?? '').trim().slice(0, 300), content: article.content, sourceUrl: article.url };
 }
 
 /** "Retry" on a post: publishes the article the post page translated with Chrome (in the background). */

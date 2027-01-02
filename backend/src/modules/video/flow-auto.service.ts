@@ -121,12 +121,14 @@ const publicRun = <T extends { tokenHash: string }>(run: T) => {
 /** The latest run and what is left in the queue, for the app. */
 export async function flowStatus() {
   await expireStaleRuns();
-  const [run, pending, generating] = await Promise.all([
+  const [run, pending, generating, collecting] = await Promise.all([
     prisma.videoRun.findFirst({ orderBy: { createdAt: 'desc' } }),
     prisma.generatedVideo.count({ where: { auto: true, status: 'PENDING' } }),
     prisma.generatedVideo.count({ where: { auto: true, status: 'GENERATING' } }),
+    // A collection that makes videos is going: a run can be (re)started to keep up with it
+    prisma.collectJob.count({ where: { makeVideos: true, status: { in: ['PENDING', 'RUNNING'] } } }),
   ]);
-  return { run: run ? publicRun(run) : null, pending, generating };
+  return { run: run ? publicRun(run) : null, pending, generating, collecting: collecting > 0 };
 }
 
 /** Starts a run for the extension, or reports the one already running. */
@@ -249,7 +251,16 @@ async function runVideo(run: { id: string }, videoId: string) {
   return video;
 }
 
-export async function extVideoFile(run: { id: string }, videoId: string, file: Express.Multer.File | undefined) {
+// Videos are saved one at a time: two copies of the same file arriving together (two Flow workers)
+// must not both pass the "already saved for another post" check
+let savingVideo: Promise<unknown> = Promise.resolve();
+export function extVideoFile(run: { id: string }, videoId: string, file: Express.Multer.File | undefined) {
+  const mine = savingVideo.then(() => saveVideoFile(run, videoId, file));
+  savingVideo = mine.catch(() => undefined);
+  return mine;
+}
+
+async function saveVideoFile(run: { id: string }, videoId: string, file: Express.Multer.File | undefined) {
   let current: Awaited<ReturnType<typeof runVideo>>;
   try {
     current = await runVideo(run, videoId);

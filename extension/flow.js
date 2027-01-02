@@ -99,7 +99,7 @@
   }
 
   /** A small label at the bottom of the Flow page saying what the extension is doing. */
-  function say({ text }) {
+  function say({ text, alert }) {
     let el = document.getElementById('fca-flow-status');
     if (!el) {
       el = document.createElement('div');
@@ -108,6 +108,9 @@
       document.documentElement.appendChild(el);
     }
     el.textContent = `FCA: ${text}`;
+    el.style.background = alert ? '#dc2626' : '#1d4ed8';
+    el.style.fontSize = alert ? '16px' : '13px';
+    el.style.maxWidth = alert ? '560px' : '420px';
     return { ok: true };
   }
 
@@ -539,7 +542,8 @@
   }
 
   const FAIL_RE = /Không thành công|Unsuccessful|Generation failed|Failed to generate|Something went wrong/i;
-  const CREDIT_RE = /(không đủ|hết|đã dùng hết|vượt quá)[^.]{0,40}tín dụng|tín dụng[^.]{0,40}(không đủ|đã hết)|(not enough|out of|insufficient|no more|run out of)[^.]{0,30}credits?|credits?[^.]{0,30}(exhausted|ran out|limit)/i;
+  // Out of credits, or a usage limit reached (Vietnamese and English wordings Flow uses)
+  const CREDIT_RE = /(không đủ|hết|đã dùng hết|vượt quá)[^.]{0,40}(tín dụng|credit)|(tín dụng|credit)[^.]{0,40}(không đủ|đã hết)|(đạt|chạm|vượt)[^.]{0,30}(giới hạn|hạn mức)|(nâng cấp|mua thêm)[^.]{0,30}(tín dụng|credit)|(not enough|out of|insufficient|no more|run out of|buy more|get more)[^.]{0,30}credits?|credits?[^.]{0,30}(exhausted|ran out|limit)|(reached|hit|exceeded)[^.]{0,30}(limit|quota)|quota exceeded/i;
 
   function failureTiles() {
     return [...document.querySelectorAll('div, section, article')].filter((el) => {
@@ -705,6 +709,7 @@
     if (!started()) {
       // Flow did nothing: say why if it shows a message (credits, limits…)
       const toast = [...document.querySelectorAll('[role="alert"], [role="status"], [aria-live]')].map((el) => norm(el.innerText)).filter(Boolean).join(' | ').slice(0, 200);
+      if (CREDIT_RE.test(toast)) return { ok: false, credits: true, error: toast };
       return { ok: true, started: false, clicked, toast };
     }
     if (!creditBefore && CREDIT_RE.test(pageText())) return { ok: false, credits: true, error: 'Flow says there are not enough credits' };
@@ -842,11 +847,23 @@
     hover(tile);
     tile.querySelectorAll('*').forEach((el, i) => i < 40 && hover(el));
     await sleep(600);
-    const more = await waitFor(() => clickables(/more_vert|more_horiz|Tùy chọn|Thêm tùy chọn|More options/i, tile)[0], 6000);
-    if (!more) return { ok: false, error: 'Could not open the menu (⋮) of the new video in Flow' };
-    press(more);
-    const download = await waitFor(() => clickables(/^(download\s*)?(Tải xuống|Download)\b/i).find((el) => !tile.contains(el)) || clickables(/Tải xuống|Download/i).find((el) => !tile.contains(el)), 6000);
-    if (!download) return { ok: false, error: 'No "Download" in the menu of the new video' };
+    const menuDownload = () => clickables(/^(download\s*)?(Tải xuống|Download)\b/i).find((el) => !tile.contains(el)) || clickables(/Tải xuống|Download/i).find((el) => !tile.contains(el));
+    let download = null;
+    // 1. The ⋮ menu of the tile (its buttons may only show on a real hover: other ways below)
+    const more = await waitFor(() => clickables(/more_vert|more_horiz|Tùy chọn|Thêm tùy chọn|More options/i, tile)[0], 4000);
+    if (more) {
+      press(more);
+      download = await waitFor(menuDownload, 5000);
+    }
+    // 2. Right-click on the video: Flow opens the same menu (Yêu thích, Tải xuống…)
+    if (!download) {
+      const r = m.getBoundingClientRect();
+      m.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, view: window, button: 2, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      download = await waitFor(menuDownload, 5000);
+    }
+    // 3. The download icon on the tile itself
+    if (!download) download = clickables(/^download$|Tải xuống|Download/i, tile)[0] || null;
+    if (!download) return { ok: false, error: 'Could not open the menu (⋮) of the new video in Flow' };
     hover(download);
     press(download);
     const size = await waitFor(
@@ -854,9 +871,9 @@
         clickables(/Kích thước gốc|Original size/i)[0] || clickables(/\b360p\b/i).find((el) => !/Video\s*·/.test(label(el))),
       6000,
     );
-    if (!size) return { ok: false, error: 'No "original size" choice under Download in Flow' };
-    press(size);
-    return { ok: true };
+    // Some Download buttons save the file at once (no size list): the background watches Chrome's download
+    if (size) press(size);
+    return { ok: true, direct: !size };
   }
 
 

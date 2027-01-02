@@ -12,3 +12,6 @@ export const ASSISTANT_CHAT_KEY = 'fca.assistant.chat';
 
 /** sessionStorage: the user's selection on the picked list, so a reload keeps it. */
 export const PICKED_SELECTION_KEY = 'fca.pickedPosts.selection';
+
+/** localStorage: how many videos Google Flow makes at once (1, 2 or 3), each in its own window. */
+export const VIDEO_PARALLEL_KEY = 'fca.video.parallel';

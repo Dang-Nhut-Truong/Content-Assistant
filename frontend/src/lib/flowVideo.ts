@@ -1,5 +1,15 @@
 import { post } from '@/services/api';
 import type { VideoRun } from '@/types';
+import { VIDEO_PARALLEL_KEY } from './storageKeys';
+
+/** How many videos Flow makes at once (each in its own window): 1 to 3, 1 by default. */
+export function videoParallel(): number {
+  const n = Number(localStorage.getItem(VIDEO_PARALLEL_KEY));
+  return n >= 1 && n <= 3 ? n : 1;
+}
+export function setVideoParallel(n: number) {
+  localStorage.setItem(VIDEO_PARALLEL_KEY, String(n));
+}
 
 /** Hands a video run to the "FCA Collector" Chrome extension (via its bridge on this page). */
 function sendToExtension(runId: string, token: string): Promise<void> {
@@ -17,7 +27,7 @@ function sendToExtension(runId: string, token: string): Promise<void> {
     }
     window.addEventListener('message', onMessage);
     window.postMessage(
-      { source: 'fca-app', type: 'start-video', run: { runId, token, apiBase: `${window.location.origin}/api` } },
+      { source: 'fca-app', type: 'start-video', run: { runId, token, apiBase: `${window.location.origin}/api`, parallel: videoParallel() } },
       window.location.origin,
     );
   });

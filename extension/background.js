@@ -463,7 +463,7 @@ async function run(job, appTabId) {
     // "Also make videos": a Flow run alongside, in its own window, fed by the posts collected here
     if (cfg.video?.runId && !runningVideoRun) {
       runningVideoRun = cfg.video.runId;
-      runVideos({ runId: cfg.video.runId, token: cfg.video.token, apiBase: job.apiBase }, { ownWindow: true }).finally(() => {
+      runVideos({ runId: cfg.video.runId, token: cfg.video.token, apiBase: job.apiBase, parallel: job.videoParallel }, { ownWindow: true }).finally(() => {
         runningVideoRun = null;
       });
       await sleep(1500);
@@ -473,7 +473,16 @@ async function run(job, appTabId) {
     if (cfg.translator === 'browser' && (cfg.translateCaptions || cfg.publish)) {
       tr.tabId = await openTranslator();
       await chrome.tabs.update(tabId, { active: true }).catch(() => {});
-      onCreated = (postId, caption, hasArticle) => translatePost(job, cfg, tr, tabId, postId, caption, hasArticle);
+      // One post failing (a bad article, a refused translation) never stops the run: note it, go on
+      onCreated = async (postId, caption, hasArticle) => {
+        try {
+          await translatePost(job, cfg, tr, tabId, postId, caption, hasArticle);
+        } catch (e) {
+          if (e instanceof StopError) throw e;
+          console.warn('[FCA] translating a post failed', postId, e);
+          await api(job, 'translated', { postId, articleError: `Skipped: ${String(e?.message || e)}`.slice(0, 900) }).catch(() => {});
+        }
+      };
     }
 
     if (first.url) {
@@ -622,6 +631,7 @@ async function downloadVideo(tabId, src) {
 
 /** Shows what is happening, in the app (run message) and on the Flow page. */
 async function step(run, tabId, text) {
+  if (run.tag && !text.startsWith(run.tag)) text = run.tag + text;
   console.log('[FCA video]', text);
   await videoApi(run, 'ping', { step: text }).catch((err) => {
     if (err instanceof StopError) throw err;
@@ -633,7 +643,20 @@ async function step(run, tabId, text) {
  * Clicks Download → original size on the new video in Flow, catches the download Chrome starts and
  * reads its file (the file also stays in your Downloads folder).
  */
-async function downloadFromMenu(tabId) {
+let downloadLock = Promise.resolve();
+/** Downloads through Flow's menu, one worker at a time (Chrome's download events do not say which tab). */
+function downloadFromMenu(tabId) {
+  const mine = downloadLock.then(() => downloadFromMenuNow(tabId));
+  downloadLock = mine.catch(() => {});
+  return mine;
+}
+
+async function downloadFromMenuNow(tabId) {
+  // The menu shows best in the window you look at
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  await sleep(800);
   let created;
   const caught = new Promise((resolve) => {
     created = (item) => {
@@ -663,13 +686,38 @@ async function downloadFromMenu(tabId) {
 
 const OUT_OF_CREDITS = 'Out of Flow credits. Log in to another Google account in Flow (in this Chrome), then click Start again in the app.';
 
+/** Out of credits: a Windows notification and a red banner on the Flow page, so it is not missed. */
+async function alertNoCredits(tabId) {
+  chrome.notifications?.create(`fca-credits-${Date.now()}`, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icon128.png'),
+    title: 'Google Flow: out of credits',
+    message: 'Video making stopped. The unfinished videos are back in the queue. Switch to an account with credits, then press Start again.',
+    priority: 2,
+    requireInteraction: true,
+  }, () => void chrome.runtime.lastError);
+  if (tabId) await flowCall(tabId, 'say', { text: 'OUT OF CREDITS: video making stopped. Switch account, then press Start again in the app.', alert: true }).catch(() => {});
+}
+
 /** Downloads the finished video from Flow and sends it to the app, for this post only. */
 async function saveVideo(run, tabId, next, src) {
   await step(run, tabId, 'Video ready: downloading it from Flow…');
   await sleep(2000);
   let blob = null;
   if (src) blob = await downloadVideo(tabId, src).catch(() => null);
-  if (!blob || blob.size < 10_000) blob = await downloadFromMenu(tabId);
+  if (!blob || blob.size < 10_000) blob = await downloadFromMenu(tabId).catch(() => null);
+  if (!blob || blob.size < 10_000) {
+    // The video is made (credits spent): reload its project and try once more before giving up
+    await step(run, tabId, 'Download did not start: reloading the Flow project and trying again…');
+    const here = await chrome.tabs.get(tabId).catch(() => null);
+    if (here?.url) await loadUrl(tabId, here.url);
+    await sleep(between(4000, 5500));
+    await flowCall(tabId, 'gridSettled').catch(() => null);
+    const f = await flowCall(tabId, 'findVideo').catch(() => null);
+    if (f?.src) blob = await downloadVideo(tabId, f.src).catch(() => null);
+    if ((!blob || blob.size < 10_000) && f?.status === 'done') blob = await downloadFromMenu(tabId);
+    if (!blob) throw new Error('Could not download the finished video from Flow');
+  }
   if (/^image\//.test(blob.type || '')) throw new Error('Flow gave back a picture, not a video');
   await step(run, tabId, 'Sending the video to the app…');
   const form = new FormData();
@@ -828,86 +876,136 @@ async function flowHome() {
   return FLOW_HOME;
 }
 
+/**
+ * Makes the queued videos. With parallel = 2 or 3, as many workers run side by side, each in its own
+ * Flow window and project (the app hands each video to one worker only). The run ends once all are done.
+ */
 async function runVideos(run, { ownWindow = false } = {}) {
-  let tabId;
+  const workers = Math.min(3, Math.max(1, Number(run.parallel) || 1));
+  const shared = { stop: null, tabs: new Set() };
   let error = null;
+  let closeTabs = false;
   try {
     // The account of the run: the one of your last Flow tab, fixed now (opening an older project of
     // another account for Retry must not switch the account used for new videos)
     run.flowHome = await flowHome();
+    const jobs = [];
+    for (let i = 0; i < workers; i++) {
+      // Started a little apart: Flow does not get several new projects in the same second
+      if (i) await sleep(between(15000, 25000));
+      if (shared.stop) break;
+      jobs.push(videoWorker(run, { index: i + 1, workers, ownWindow: ownWindow || workers > 1, shared }));
+    }
+    const results = await Promise.all(jobs);
+    error = shared.stop || results.find((r) => r) || null;
+    // All done (or stopped from the app): close the run's Flow tabs. After an error they stay open, so
+    // you can see what happened
+    if (!error) closeTabs = true;
+  } catch (err) {
+    if (err instanceof StopError) {
+      closeTabs = true;
+      return;
+    }
+    console.error('[FCA] video run failed', err);
+    error = String(err?.message || err).slice(0, 900);
+  } finally {
+    await videoApi(run, 'finish', { error }).catch(() => {});
+    if (closeTabs) {
+      await sleep(3000);
+      for (const id of shared.tabs) await chrome.tabs.remove(id).catch(() => {});
+    }
+  }
+}
+
+/** One worker: its own Flow tab, takes the next video until none is left. Returns its error, if any. */
+async function videoWorker(run, { index, workers, ownWindow, shared }) {
+  let tabId;
+  const tag = workers > 1 ? `[${index}/${workers}] ` : '';
+  const say = (text) => step(run, tabId, tag + text);
+  try {
     const openTab = async () => {
       if (ownWindow) {
-        // Next to the collection: its own window, so both pages stay visible and keep working
-        const win = await chrome.windows.create({ url: run.flowHome, focused: true, state: 'normal', width: 1280, height: 900 });
+        // Its own window, so every Flow page stays visible and keeps working (hidden tabs get slowed down)
+        const win = await chrome.windows.create({ url: run.flowHome, focused: index === 1, state: 'normal', width: 1280, height: 900, left: (index - 1) * 60, top: (index - 1) * 60 });
         tabId = win.tabs[0].id;
       } else {
         const tab = await chrome.tabs.create({ url: run.flowHome, active: true });
         tabId = tab.id;
       }
       await markOwnFlowTab(tabId);
+      shared.tabs.add(tabId);
       await loadUrl(tabId);
       await sleep(between(3500, 5000));
     };
     await openTab();
     let reopened = 0;
 
-    await step(run, tabId, `Opening Google Flow (account ${(run.flowHome.match(/\/u\/(\d+)\//) || [])[1] ?? 'default'})…`);
+    await say(`Opening Google Flow (account ${(run.flowHome.match(/\/u\/(\d+)\//) || [])[1] ?? 'default'})…`);
     const st = await flowCall(tabId, 'state');
     if (st.loggedOut) {
-      error = 'Google Flow asked to log in. Log in to Flow in this Chrome, then click Start again.';
-      return;
+      shared.stop = shared.stop || 'Google Flow asked to log in. Log in to Flow in this Chrome, then click Start again.';
+      return null;
     }
 
     let errorsInARow = 0;
     for (;;) {
+      // Another worker hit a stop (no credits, logged out): finish here too
+      if (shared.stop) return null;
       const next = await videoApi(run, 'next');
-      if (next.done) break;
+      if (next.done) return null;
       if (next.wait) {
         // The collection is still going: wait for its next post
-        await step(run, tabId, 'Waiting for the next collected post…');
+        await say('Waiting for the next collected post…');
         await sleep(15000);
         continue;
       }
       try {
-        await step(run, tabId, 'Reading the post image…');
-        const out = await makeVideo(run, tabId, next);
+        await say('Reading the post image…');
+        const out = await makeVideo({ ...run, tag }, tabId, next);
         if (out.stop) {
           if (out.requeue) await videoApi(run, `videos/${next.videoId}/failed`, { error: out.stop, requeue: true });
-          error = out.stop;
-          break;
+          if (out.stop === OUT_OF_CREDITS && !shared.creditsAlerted) {
+            shared.creditsAlerted = true;
+            await alertNoCredits(tabId);
+            // Stop everything now: close the run's Flow tabs (a video still being made is put back in
+            // the queue with its project, so the next run takes it from there without new credits)
+            shared.stop = out.stop;
+            await sleep(2500);
+            for (const id of shared.tabs) await chrome.tabs.remove(id).catch(() => {});
+          }
+          shared.stop = shared.stop || out.stop;
+          return null;
         }
         errorsInARow = 0;
-        if (out.refused) await step(run, tabId, 'Flow refused that image (content rules): skipped it.');
+        if (out.refused) await say('Flow refused that image (content rules): skipped it.');
       } catch (err) {
         if (err instanceof StopError) throw err;
         const message = String(err?.message || err).slice(0, 900);
         // The Flow tab was closed (or reloaded away): not the video's fault. Put it back in the queue
         // and go on in a new Flow tab
         const tabGone = /No tab with id|Frame with ID \d+ was removed|Could not reach the Google Flow tab|tab was closed/i.test(message) || !(await chrome.tabs.get(tabId).catch(() => null));
+        if (tabGone && shared.stop) {
+          await videoApi(run, `videos/${next.videoId}/failed`, { error: shared.stop, requeue: true, keepFlow: true }).catch(() => {});
+          return null;
+        }
         if (tabGone && reopened < 5) {
           reopened++;
           console.warn('[FCA] Flow tab gone, reopening', message);
           await videoApi(run, `videos/${next.videoId}/failed`, { error: 'The Flow tab was closed', requeue: true, keepFlow: true }).catch(() => {});
           await openTab();
-          await step(run, tabId, 'The Flow tab was closed: opened it again, going on…');
+          await say('The Flow tab was closed: opened it again, going on…');
           continue;
         }
         console.warn('[FCA] video failed', next.videoId, err);
         await videoApi(run, `videos/${next.videoId}/failed`, { error: message }).catch(() => {});
-        if (++errorsInARow >= 3) {
-          error = `Stopped after 3 failures in a row. Last one: ${message}`;
-          break;
-        }
+        if (++errorsInARow >= 3) return `${tag}Stopped after 3 failures in a row. Last one: ${message}`;
       }
       await sleep(between(2500, 5000));
     }
   } catch (err) {
-    if (err instanceof StopError) return;
-    console.error('[FCA] video run failed', err);
-    error = String(err?.message || err).slice(0, 900);
-  } finally {
-    // The Flow tab stays open so you can see the videos and the credits left
-    await videoApi(run, 'finish', { error }).catch(() => {});
+    if (err instanceof StopError) throw err;
+    console.error('[FCA] video worker failed', err);
+    return tag + String(err?.message || err).slice(0, 900);
   }
 }
 

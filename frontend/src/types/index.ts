@@ -309,6 +309,8 @@ export interface CollectJob {
   skipped: number;
   autoTranslate: boolean;
   language: string;
+  /** Language the captions and articles are translated into. */
+  targetLanguage: string;
   status: CollectJobStatus;
   message: string | null;
   /** Background caption translation problem, e.g. the engine ran out of quota. */
@@ -385,5 +387,7 @@ export interface FlowVideoStatus {
   run: VideoRun | null;
   /** Videos waiting in the queue / being made right now. */
   pending: number;
+  /** A collection that makes videos is still going (a run can be started again for it). */
+  collecting?: boolean;
   generating: number;
 }

@@ -72,15 +72,16 @@ export const extArticleSchema = z.object({ postId: z.string().min(1) });
 export const extTranslatedSchema = z.object({
   postId: z.string().min(1),
   caption: z.string().trim().min(1).max(60_000).optional(),
-  captionError: z.string().trim().max(1000).optional(),
+  captionError: z.preprocess((v) => (typeof v === 'string' ? v.trim().slice(0, 1000) : v), z.string().optional()),
   article: z
     .object({
-      title: z.string().trim().min(1).max(1000),
-      content: z.string().trim().min(1).max(500_000),
+      // Some pages give a whole paragraph as title: keep the start instead of refusing the post
+      title: z.preprocess((v) => (typeof v === 'string' ? v.trim().slice(0, 300) : v), z.string().min(1)),
+      content: z.preprocess((v) => (typeof v === 'string' ? v.trim().slice(0, 500_000) : v), z.string().min(1)),
       sourceUrl: z.string().trim().url().max(2000),
     })
     .optional(),
-  articleError: z.string().trim().max(1000).optional(),
+  articleError: z.preprocess((v) => (typeof v === 'string' ? v.trim().slice(0, 1000) : v), z.string().optional()),
 });
 
 const photoKey = z.string().trim().url().max(300);
